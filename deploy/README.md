@@ -76,6 +76,7 @@ The firewall loads before `ivpn0`. It blocks hub services from members and start
 1. In **VPN Network**, keep the default subnet `100.100.0.0/20` (4,094 members) or set another inside `100.64.0.0/10`. It is fixed once servers or devices exist.
 2. Create a VPN Server for the hub and paste its public key. Set up its host as above. In **VPN Network**, set **Hub** and **Hub Endpoint**.
 3. Create a VPN Server for each spoke and run its enrollment command on the spoke.
+4. After a few days of normal use, read the guest log and set **Guest Requests** to Deny. See [Guest requests](#guest-requests).
 
 ## Operate
 
@@ -109,6 +110,21 @@ If the VPN is down, run `ssh -L 8080:<hub VPN address>:80 <hub>` and open `http:
 ```python
 network = frappe.get_doc("VPN Network")
 network.vpn_only_desk = 0
+network.save()
+frappe.db.commit()
+```
+
+## Guest requests
+
+Visitors who are not signed in always reach Frappe's sign-in: the login page and the scripts it loads, its email link, the password and two-factor steps if those are turned on, invitations, Pilot's uptime ping `/api/method/ping`, files under `/assets/` and `/files/`, and the Flow server's callback. A request with an `Authorization` header is left to Frappe, which refuses a token that does not sign in. A `cmd` form field counts as the method it names, because Frappe runs it on any path.
+
+**Guest Requests** on VPN Network decides the rest. With Log, the default, they pass and are written to `logs/internal_vpn.guest.log` in the bench and in the site folder. With Deny, they are written and refused: page visits go to sign-in, and other requests get 403. Realtime then refuses guest sockets too.
+
+Keep Log on a new hub until the log shows only scanners, then choose Deny. To go back to Log without Desk, run `bench --site <site> console` on the hub:
+
+```python
+network = frappe.get_doc("VPN Network")
+network.guest_requests = "Log"
 network.save()
 frappe.db.commit()
 ```

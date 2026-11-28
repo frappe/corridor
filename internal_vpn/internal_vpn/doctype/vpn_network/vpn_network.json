@@ -12,6 +12,7 @@
     "access_control",
     "vpn_only_desk",
     "onboarding_minutes",
+    "guest_requests",
     "telemetry",
     "revision",
     "hub_digest"
@@ -66,6 +67,14 @@
       "non_negative": 1,
       "depends_on": "vpn_only_desk",
       "description": "An engineer may use the site from outside the VPN until their first device is this old, to copy its configuration."
+    },
+    {
+      "fieldname": "guest_requests",
+      "label": "Guest Requests",
+      "fieldtype": "Select",
+      "options": "Log\nDeny",
+      "default": "Log",
+      "description": "Requests from visitors who are not signed in, other than sign-in and the uptime ping. Log: write them to the internal_vpn.guest log. Deny: also refuse them, and send page visits to sign-in. Choose Deny once the log shows nothing that should work."
     },
     {
       "fieldname": "telemetry",

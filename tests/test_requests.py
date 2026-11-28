@@ -1,3 +1,4 @@
+import logging
 import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -5,6 +6,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
+from urllib.parse import urlencode
 
 import frappe
 import frappe.app
@@ -83,6 +85,7 @@ class MembershipTests(unittest.TestCase):
                 "access_control": 0,
                 "vpn_only_desk": 0,
                 "onboarding_minutes": 30,
+                "guest_requests": "Log",
             },
         )
         for email in (ENGINEER, OTHER, HUB, SPOKE):
@@ -240,6 +243,73 @@ class MembershipTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 401)
             with client.get("/api/resource/VPN Device") as response:
                 self.assertEqual(response.status_code, 403)
+
+    def guest(self, method, path, cookies=None, **options):
+        """One request as a guest: its status, Location, and whether the guest log got it."""
+        records = []
+        handler = logging.Handler()
+        handler.emit = records.append
+        logger = logging.getLogger(f"internal_vpn.guest-{SITE}")
+        logger.addHandler(handler)
+        try:
+            with self.http(use_cookies=bool(cookies)) as client:
+                for name, value in (cookies or {}).items():
+                    client.set_cookie(name, value)
+                with client.open(path, method=method, **options) as response:
+                    return response.status_code, response.headers.get("Location", ""), bool(records)
+        finally:
+            logger.removeHandler(handler)
+
+    def test_guests_reach_only_sign_in(self):
+        frappe.cache.delete_keys("rl:")
+        sign_up = "frappe.core.doctype.user.user.sign_up"
+        allowed = [
+            ("GET", "/login", {}, 200),
+            ("GET", "/api/method/ping", {}, 200),
+            ("GET", "/update-password", {}, 200),
+            ("GET", "/website_script.js", {}, 200),
+            ("POST", "/api/method/login", {"json": {"usr": "Administrator", "pwd": "admin"}}, 401),
+            ("POST", "/", {"data": {"cmd": "frappe.www.login.send_login_link", "email": OTHER}}, 200),
+            ("POST", "/api/method/frappe.www.login.send_login_link", {"data": {"email": OTHER}}, 200),
+            ("GET", "/api/method/frappe.core.api.user_invitation.accept_invitation?key=bad", {}, 417),
+            ("POST", "/api/method/logout", {}, 200),
+            ("GET", "/api/resource/User", {"headers": {"Authorization": "token bad:bad"}}, 401),
+        ]
+        denied = [
+            ("GET", "/desk/vpn-device?view=list", {}, 302),
+            ("GET", "/", {}, 302),
+            ("GET", "/assets/../desk", {}, 302),
+            ("GET", "/private/files/x.txt", {}, 302),
+            ("GET", "/api/method/frappe.realtime.get_user_info", {}, 403),
+            ("GET", "/api/v2/method/ping", {}, 403),
+            ("GET", "/api/resource/User", {}, 403),
+            ("POST", f"/api/method/{sign_up}", {}, 403),
+            ("POST", "/login", {"data": {"cmd": sign_up}}, 403),
+            ("POST", "/", {"data": {"cmd": sign_up}}, 403),
+            ("GET", "/login?cmd=frappe.realtime.get_user_info", {}, 403),
+            ("POST", "/api/method/ping", {"json": {"cmd": sign_up}}, 403),
+            ("GET", "/api/resource/User", {"headers": {"Authorization": "bad"}}, 403),
+        ]
+        self.save_network(guest_requests="Deny")
+        for method, path, options, status in allowed + denied:
+            with self.subTest(method=method, path=path, options=options):
+                got, location, logged = self.guest(method, path, **options)
+                self.assertEqual((got, logged), (status, (method, path, options, status) in denied))
+                if status == 302:
+                    self.assertEqual(location, "/login?" + urlencode({"redirect-to": path}))
+
+        key = frappe.generate_hash()
+        frappe.cache.set_value(f"one_time_login_key:{key}", ENGINEER, expires_in_sec=600)
+        with self.http() as client:
+            client.get("/api/method/frappe.www.login.login_via_key", query_string={"key": key}).close()
+            with client.get("/api/method/frappe.auth.get_logged_user") as response:
+                self.assertEqual(response.json["message"], ENGINEER)
+            with client.get("/desk") as response:
+                self.assertEqual(response.status_code, 200)
+
+        self.save_network(guest_requests="Log")
+        self.assertEqual(self.guest("GET", "/api/method/frappe.realtime.get_user_info")[::2], (200, True))
+        self.assertEqual(self.guest("GET", "/login")[::2], (200, False))
 
     def new_server(self, label="atlas"):
         return self.act(MANAGER, lambda: frappe.get_doc({"doctype": "VPN Server", "label": label}).insert())

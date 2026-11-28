@@ -1,4 +1,5 @@
 import ipaddress
+import logging
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlencode
@@ -8,12 +9,36 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.query_builder import DocType
 from frappe.utils import add_to_date, cint, convert_utc_to_system_timezone, get_datetime, now_datetime
+from werkzeug.exceptions import abort
+from werkzeug.utils import redirect
 
 from internal_vpn.host import MAX_PEERS, Host, WireGuard
 
 MEMBER_ROLES = {"VPN Server": "VPN Host", "VPN Device": "VPN Engineer"}
 MEMBER_OWNERS = {"VPN Server": "user", "VPN Device": "owner"}
 SYSTEM_FIELDS = ("revision", "hub_digest")
+# What a guest may reach: Frappe's sign-in with each of its settings and what its page loads,
+# invitations, Pilot's uptime ping, and the Flow server's callback, which checks its own token.
+GUEST_PATHS = frozenset(
+    {
+        "/login",
+        "/website_script.js",
+        "/api/method/frappe.translate.get_boot_translations",
+        "/api/method/login",
+        "/api/method/logout",
+        "/api/method/frappe.www.login.send_login_link",
+        "/api/method/frappe.www.login.login_via_key",
+        "/update-password",
+        "/api/method/frappe.core.doctype.user.user.reset_password",
+        "/api/method/frappe.core.doctype.user.user.update_password",
+        "/api/method/frappe.core.doctype.user.user.test_password_strength",
+        "/qrcode",
+        "/api/method/frappe.core.api.user_invitation.accept_invitation",
+        "/api/method/ping",
+        "/api/method/frappe.flow.daemon.callback.callback",
+    }
+)
+GUEST_PATH_PREFIXES = ("/assets/", "/files/")
 
 
 class VPNNetwork(Document):
@@ -29,6 +54,7 @@ class VPNNetwork(Document):
         from frappe.types import DF
 
         access_control: DF.Check
+        guest_requests: DF.Literal["Log", "Deny"]
         hub: DF.Link | None
         hub_digest: DF.Data | None
         hub_endpoint: DF.Data | None
@@ -418,14 +444,38 @@ def apply_hub():
         frappe.log_error(title=f"Internal VPN hub apply failed at {host.stage}")
 
 
-def require_vpn():
-    """Auth hook: with VPN-Only Desk on, staff reach this site only over the VPN."""
+def check_request():
+    """Auth hook: guests reach only sign-in, and with VPN-Only Desk on, staff reach this site only
+    over the VPN."""
     user = frappe.session.user
-    if user in ("", "Guest") or frappe.request.path.startswith("/api/method/frappe.realtime."):
+    if user in ("", "Guest"):
+        check_guest()
+        return
+    if frappe.request.path.startswith("/api/method/frappe.realtime."):
         return
     network = frappe.get_cached_doc("VPN Network")
     if network.needs_vpn(user) and not network.request_over_vpn():
         raise frappe.PermissionError(_("Use the VPN to reach this site"))
+
+
+def check_guest():
+    """Frappe runs a `cmd` form field on any path, so it is checked as the method it names."""
+    if len(frappe.get_request_header("Authorization", "").split(" ")) == 2:
+        return  # Frappe refuses a token that did not sign in, right after the auth hooks
+    request = frappe.request
+    cmd = frappe.form_dict.cmd
+    path = f"/api/method/{cmd}" if cmd else request.path.rstrip("/") or "/"
+    if path in GUEST_PATHS or (path.startswith(GUEST_PATH_PREFIXES) and ".." not in path):
+        return
+    mode = frappe.get_cached_doc("VPN Network").guest_requests
+    log = frappe.logger("internal_vpn.guest")
+    log.setLevel(logging.INFO)  # Frappe keeps only errors outside developer mode
+    log.info("%s %s %r from %s", mode, request.method, path, frappe.local.request_ip)
+    if mode != "Deny":
+        return
+    if request.method in ("GET", "HEAD") and not cmd and not path.startswith("/api/"):
+        abort(redirect("/login?" + urlencode({"redirect-to": request.full_path.rstrip("?")})))
+    raise frappe.PermissionError
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])  # nosemgrep

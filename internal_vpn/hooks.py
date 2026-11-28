@@ -19,7 +19,7 @@ add_to_apps_screen = [
 fixtures = [{"dt": "Role", "filters": [["name", "in", ["VPN Manager", "VPN Engineer", "VPN Host"]]]}]
 after_install = "internal_vpn.internal_vpn.doctype.vpn_network.vpn_network.after_install"
 user_invitation = {"allowed_roles": {"VPN Manager": ["VPN Engineer"]}}
-auth_hooks = ["internal_vpn.internal_vpn.doctype.vpn_network.vpn_network.require_vpn"]
+auth_hooks = ["internal_vpn.internal_vpn.doctype.vpn_network.vpn_network.check_request"]
 override_whitelisted_methods = {
     "frappe.www.login.login_via_key": "internal_vpn.internal_vpn.doctype.vpn_network.vpn_network.login_via_key"
 }
