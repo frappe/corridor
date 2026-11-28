@@ -1,7 +1,7 @@
 from unittest.mock import patch
 
 import frappe
-from frappe.utils import add_to_date, now_datetime
+from frappe.utils import add_to_date, flt, now_datetime
 
 from internal_vpn.host import WireGuard
 from internal_vpn.internal_vpn.doctype.vpn_network.test_vpn_network import (
@@ -64,6 +64,41 @@ class TestVPNServer(VPNTestCase):
         with self.assertRaises(TypeError):
             report()
         self.assertEqual(frappe.db.get_value("VPN Server", self.hub.name, "agent_outdated"), 0)
+
+    def test_spokes_report_their_ping_to_the_hub(self):
+        atlas = self.server(SPOKE, key(2), label="atlas")
+        self.report_hub()
+
+        def report(hub_ping):
+            snapshot = self.call(SPOKE, "VPN Server", atlas.name, "get_configuration")
+            self.call(
+                SPOKE,
+                "VPN Server",
+                atlas.name,
+                "report",
+                revision=snapshot["revision"],
+                success=True,
+                digest=WireGuard.digest(snapshot),
+                agent=WireGuard.agent_digest(),
+                hub_ping=hub_ping,
+            )
+            row = frappe.db.get_value(
+                "VPN Server", atlas.name, ["hub_rtt_ms", "hub_unreachable"], as_dict=True
+            )
+            return flt(row.hub_rtt_ms), row.hub_unreachable
+
+        self.assertEqual(report({"reachable": True, "rtt_ms": 1.5}), (1.5, 0))
+        self.assertEqual(report({"reachable": False, "rtt_ms": None}), (0, 1))
+        self.assertEqual(report(None), (0, 0))
+        for bad in (
+            {"reachable": True, "rtt_ms": None},
+            {"reachable": False, "rtt_ms": 2},
+            {"reachable": "yes", "rtt_ms": 1},
+            {"reachable": True, "rtt_ms": -1},
+            {"reachable": True, "rtt_ms": 1, "extra": 1},
+        ):
+            with self.subTest(bad=bad), self.assertRaises(frappe.ValidationError):
+                report(bad)
 
     def test_servers_enroll_once_with_the_command_from_their_form(self):
         server = self.new_server()

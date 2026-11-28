@@ -13,7 +13,7 @@ table inet internal_vpn {
 
     chain forward {
         type filter hook forward priority 0; policy accept;
-        iifname "ivpn0" oifname "ivpn0" ip saddr 100.100.64.0/24 ip daddr 100.100.64.0/24 accept
+        iifname "ivpn0" oifname "ivpn0" ip saddr 100.100.0.0/20 ip daddr 100.100.0.0/20 accept
         iifname "ivpn0" counter drop
         oifname "ivpn0" counter drop
     }

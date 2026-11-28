@@ -241,9 +241,9 @@ class ControlPlane:
     def get_configuration(self) -> dict:
         return self._call("get_configuration", {})
 
-    def report(self, revision: int, digest: str | None):
-        """Report the applied digest, or None when applying failed."""
-        args = {"revision": revision, "success": digest is not None, "digest": digest}
+    def report(self, revision: int, digest: str | None, hub_ping: dict | None = None):
+        """Report the applied digest, or None when applying failed, with the spoke's ping to the hub."""
+        args = {"revision": revision, "success": digest is not None, "digest": digest, "hub_ping": hub_ping}
         self._call("report", {**args, "agent": WireGuard.agent_digest()})
 
     def enroll(self, public_key: str) -> dict:
@@ -282,11 +282,27 @@ class Host:
         self.subnet = WireGuard.parse_subnet(config["subnet"])
         self.address = WireGuard.parse_address(config["address"], self.subnet)
         self.public_key = WireGuard.validate_public_key(config["public_key"])
+        self.hub_address = None
 
     def update(self, state: Path) -> dict:
-        """Fetch membership from the control plane, then converge."""
+        """Fetch membership from the control plane, converge, and report with a ping to the hub."""
         control_plane = ControlPlane(self.config)
-        return self.converge(state, control_plane.get_configuration, control_plane.report)
+
+        def report(revision, digest):
+            control_plane.report(revision, digest, self.hub_ping() if digest else None)
+
+        return self.converge(state, control_plane.get_configuration, report)
+
+    def hub_ping(self) -> dict | None:
+        """One ping to the hub through the tunnel, the path engineers use. None when the probe cannot
+        run, so a broken probe never stops the report."""
+        if not self.hub_address:
+            return None
+        try:
+            result = self.ping(self.hub_address)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+        return {"reachable": result["reachable"], "rtt_ms": result["rtt_ms"]}
 
     def converge(self, state: Path, fetch, report) -> dict:
         """Fetch, validate, apply and report current membership. Runs are serialized per host.
@@ -299,6 +315,8 @@ class Host:
             snapshot = fetch()
             self.stage = "validation"
             self.validate(snapshot)
+            if snapshot["topology"] == "spoke" and snapshot["peers"]:
+                self.hub_address = snapshot["peers"][0]["address"]
             digest = WireGuard.digest(snapshot)
             self.stage = "state"
             self.accept_revision(state / "revision.json", snapshot["revision"], digest)

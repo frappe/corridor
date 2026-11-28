@@ -7,7 +7,7 @@ from frappe import _
 from frappe.integrations.utils import make_post_request
 from frappe.utils import cint, get_bench_path
 
-from internal_vpn.host import Host, WireGuard
+from internal_vpn.host import WireGuard
 
 CONNECTED_SECONDS = 180
 KINDS = {"VPN Server": "server", "VPN Device": "device"}
@@ -47,43 +47,37 @@ class Telemetry:
         )
 
     def samples(self) -> list[dict]:
-        wireguard = WireGuard(frappe.conf.get("internal_vpn_interface"), sudo=True)
-        self.add_peers(wireguard.handshakes(), Host.parse_counters(wireguard.show("transfer"), 2))
+        """Counts only, as Beacon's contract asks: no series per server or device."""
+        interface = frappe.conf.get("internal_vpn_interface")
+        self.add_peers(WireGuard(interface, sudo=True).handshakes())
+        self.add_traffic(interface)
         self.add_statuses()
+        self.add_hub_pings()
         return self.rows
 
     def add(self, metric: str, value: float, **labels: str):
-        self.rows.append(
-            {"metric": f"internal_vpn_{metric}", "value": value, "ts": self.now.isoformat(), "labels": labels}
-        )
+        self.rows.append({"metric": metric, "value": value, "ts": self.now.isoformat(), "labels": labels})
 
-    def add_peers(self, handshakes: dict[str, int], transfer: dict[str, list[int]]):
-        """Peers on the hub's interface, and per server its handshake age and bytes. Devices are only
-        counted, so the number of series does not grow with engineers."""
-        members = {
-            row.public_key: frappe._dict(row, kind=kind)
+    def add_peers(self, handshakes: dict[str, int]):
+        """Peers on the hub's interface by kind, and those with a handshake in the last 3 minutes.
+        Spokes keep their tunnel alive, so a spoke without a recent handshake is disconnected."""
+        kinds = {
+            key: kind
             for doctype, kind in KINDS.items()
-            for row in frappe.get_all(
-                doctype, fields=["name", "label", "public_key"], filters={"public_key": ("is", "set")}
-            )
+            for key in frappe.get_all(doctype, filters={"public_key": ("is", "set")}, pluck="public_key")
         }
-        peers = [members[key] for key in handshakes if key in members]
-        age = {peer.public_key: self.now.timestamp() - handshakes[peer.public_key] for peer in peers}
         for kind in KINDS.values():
-            of_kind = [peer for peer in peers if peer.kind == kind]
-            self.add("peers", len(of_kind), kind=kind)
-            self.add(
-                "peers_connected",
-                sum(age[peer.public_key] < CONNECTED_SECONDS for peer in of_kind),
-                kind=kind,
-            )
-        for server in (peer for peer in peers if peer.kind == "server"):
-            labels = {"server": server.name, "label": server.label}
-            if handshakes[server.public_key]:
-                self.add("server_handshake_age_seconds", age[server.public_key], **labels)
-            received, sent = transfer.get(server.public_key, [0, 0])
-            self.add("server_received_bytes_total", received, **labels)
-            self.add("server_sent_bytes_total", sent, **labels)
+            seen = [handshakes[key] for key in handshakes if kinds.get(key) == kind]
+            self.add("internal_vpn_peers", len(seen), kind=kind)
+            connected = sum(self.now.timestamp() - seconds < CONNECTED_SECONDS for seconds in seen)
+            self.add("internal_vpn_peers_connected", connected, kind=kind)
+
+    def add_traffic(self, interface: str):
+        """The machine metric for the tunnel's bytes. The kernel counts them, so no sudo is needed."""
+        statistics = Path("/sys/class/net", interface, "statistics")
+        for direction, counter in (("receive", "rx_bytes"), ("transmit", "tx_bytes")):
+            value = int((statistics / counter).read_text())
+            self.add(f"system_network_{direction}_bytes_total", value, interface=interface)
 
     def add_statuses(self):
         """Servers by status, with zeros, and whether the hub applied the current revision."""
@@ -92,12 +86,24 @@ class Telemetry:
             if status in counts:
                 counts[status] += 1
         for status, count in counts.items():
-            self.add("servers", count, status=frappe.scrub(status))
+            self.add("internal_vpn_servers", count, status=frappe.scrub(status))
         hub = frappe.db.get_value(
             "VPN Server", self.network.hub, ["reported_revision", "apply_success"], as_dict=True
         )
-        self.add("hub_revision_lag", cint(self.network.revision) - cint(hub.reported_revision))
-        self.add("hub_apply_success", cint(hub.apply_success))
+        self.add("internal_vpn_hub_revision_lag", cint(self.network.revision) - cint(hub.reported_revision))
+        self.add("internal_vpn_hub_apply_success", cint(hub.apply_success))
+
+    def add_hub_pings(self):
+        """From the spokes' reports: how many got no answer from the hub, and the slowest answer."""
+        spokes = frappe.get_all(
+            "VPN Server",
+            filters={"enabled": 1, "name": ("!=", self.network.hub)},
+            fields=["hub_rtt_ms", "hub_unreachable"],
+        )
+        self.add("internal_vpn_servers_hub_unreachable", sum(spoke.hub_unreachable for spoke in spokes))
+        answers = [spoke.hub_rtt_ms for spoke in spokes if spoke.hub_rtt_ms]
+        if answers:
+            self.add("internal_vpn_hub_rtt_max_seconds", max(answers) / 1000)
 
 
 def send_telemetry():

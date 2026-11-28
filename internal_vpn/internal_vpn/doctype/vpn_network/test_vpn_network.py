@@ -305,14 +305,16 @@ class TestVPNNetwork(VPNTestCase):
                 config.write_text('[telemetry]\nendpoint = "https://d.test"\ntoken = "p"\n')
                 self.assertEqual(Telemetry(network).credential(), ("https://d.test", "p"))
 
-    def test_telemetry_reports_the_hub_interface_and_statuses(self):
+    def test_telemetry_sends_counts_from_the_hub_interface(self):
         self.device()
         atlas = self.server(SPOKE, key(2), label="atlas")
+        frappe.db.set_value("VPN Server", atlas.name, "hub_rtt_ms", 12.5)
         now = int(time.time())
+        # Loopback has real kernel counters everywhere the tests run.
         datum = {
             "internal_vpn_datum_endpoint": "https://datum.example.test",
             "internal_vpn_datum_token": "t",
-            "internal_vpn_interface": "ivpn0",
+            "internal_vpn_interface": "lo",
         }
 
         def send():
@@ -321,7 +323,6 @@ class TestVPNNetwork(VPNTestCase):
                 patch.object(
                     WireGuard, "handshakes", return_value={key(3): now - 10, key(2): now - 600, key(9): now}
                 ),
-                patch.object(WireGuard, "show", return_value=f"{key(2)}\t100\t200"),
                 patch("internal_vpn.internal_vpn.telemetry.make_post_request") as post,
             ):
                 self.act("Administrator", send_telemetry)
@@ -333,17 +334,16 @@ class TestVPNNetwork(VPNTestCase):
         post = send()
         self.assertEqual(post.call_args.args, ("https://datum.example.test/v1/ingest",))
         self.assertEqual(post.call_args.kwargs["headers"], {"Authorization": "Bearer t"})
-        values = {
-            (row["metric"], tuple(sorted(row["labels"].items()))): row["value"]
-            for row in post.call_args.kwargs["json"]["samples"]
-        }
-        server = (("label", "atlas"), ("server", atlas.name))
+        samples = post.call_args.kwargs["json"]["samples"]
+        self.assertEqual(len({row["ts"] for row in samples}), 1)
+        values = {(row["metric"], tuple(sorted(row["labels"].items()))): row["value"] for row in samples}
         for kind, peers, connected in (("server", 1, 0), ("device", 1, 1)):
             self.assertEqual(values[("internal_vpn_peers", (("kind", kind),))], peers)
             self.assertEqual(values[("internal_vpn_peers_connected", (("kind", kind),))], connected)
-        self.assertAlmostEqual(values[("internal_vpn_server_handshake_age_seconds", server)], 600, delta=5)
-        self.assertEqual(values[("internal_vpn_server_received_bytes_total", server)], 100)
-        self.assertEqual(values[("internal_vpn_server_sent_bytes_total", server)], 200)
+        for direction in ("receive", "transmit"):
+            self.assertGreaterEqual(
+                values[(f"system_network_{direction}_bytes_total", (("interface", "lo"),))], 0
+            )
         statuses = {
             labels[0][1]: value
             for (metric, labels), value in values.items()
@@ -353,6 +353,11 @@ class TestVPNNetwork(VPNTestCase):
         self.assertEqual(sum(statuses.values()), 2)
         self.assertEqual(values[("internal_vpn_hub_revision_lag", ())], self.revision())
         self.assertEqual(values[("internal_vpn_hub_apply_success", ())], 0)
+        self.assertEqual(values[("internal_vpn_servers_hub_unreachable", ())], 0)
+        self.assertEqual(values[("internal_vpn_hub_rtt_max_seconds", ())], 0.0125)
+        self.assertFalse(
+            {name for row in samples for name in row["labels"]} - {"kind", "status", "interface"}
+        )
 
     def test_system_fields_keep_their_values(self):
         device = self.device()

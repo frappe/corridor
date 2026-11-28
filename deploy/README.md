@@ -121,7 +121,38 @@ All are off by default.
 | --- | --- |
 | Two-factor login | System Settings > Enable Two Factor Auth |
 | Backups | Schedule site backups. Keep each host's `/var/lib/internal-vpn` |
-| Datum telemetry | VPN Network > **Datum Telemetry**. **Pilot** uses this server's Pilot credential and honors its `[telemetry] enabled`. **Site Config** uses `internal_vpn_datum_endpoint` and `internal_vpn_datum_token`; renew the token before it expires. The hub sends `internal_vpn_*` every 5 minutes: peers and connected peers by kind, servers by status, hub revision lag and apply result, and per server its handshake age and bytes. Needs the `transfer` line of the sudoers rule |
+| Datum telemetry | VPN Network > **Datum Telemetry**. See [Telemetry](#telemetry) |
+
+## Telemetry
+
+With **Datum Telemetry** set, the hub sends counts to the region's Datum every 5 minutes. Datum writes them to the region's ClickHouse, which Insights reads.
+
+| Source | Credential |
+| --- | --- |
+| **Pilot** | This server's Pilot credential, from `[telemetry]` in Pilot's `common_config.toml`. Off when Pilot's `enabled` is off. Pilot renews the token. |
+| **Site Config** | `internal_vpn_datum_endpoint` and `internal_vpn_datum_token` in the site config. Renew the token before it expires (7 days). |
+
+| Metric | Meaning |
+| --- | --- |
+| `internal_vpn_peers{kind}`, `internal_vpn_peers_connected{kind}` | Peers on the hub's `ivpn0` by `server` or `device`, and those with a handshake in the last 3 minutes |
+| `internal_vpn_servers{status}` | Servers by status, with zeros |
+| `internal_vpn_hub_revision_lag`, `internal_vpn_hub_apply_success` | Revisions the hub has not applied, and whether its last apply succeeded |
+| `internal_vpn_servers_hub_unreachable`, `internal_vpn_hub_rtt_max_seconds` | Spokes whose latest ping to the hub got no answer, and the slowest answer. Each spoke's agent pings the hub after it applies, and its VPN Server shows the result; an outdated agent sends none |
+| `system_network_receive_bytes_total{interface}`, `system_network_transmit_bytes_total{interface}` | Bytes through `ivpn0` |
+
+Alerts go to Raven from Insights:
+
+1. In Insights, add the region's ClickHouse as a data source with the read-only `insights` user that Datum's migrations make.
+2. Make one query per alert, for example:
+
+   ```sql
+   SELECT resource_id, value FROM datum.latest_value(metric = 'internal_vpn_hub_apply_success', window = 900) WHERE value = 0
+   ```
+
+   Other useful checks: `internal_vpn_hub_revision_lag` above 0, `internal_vpn_servers` with status `stale` or `failed` above 0, `internal_vpn_peers_connected` below `internal_vpn_peers` for `server`, `internal_vpn_servers_hub_unreachable` above 0, and no `internal_vpn_peers` sample for 15 minutes.
+3. Add an alert on each query: condition "row count above 0", cron `*/5 * * * *`, channel Webhook with the Raven channel's incoming webhook URL.
+
+An Insights alert sends on each run while its condition holds, and sends nothing on recovery.
 
 ## Database recovery
 

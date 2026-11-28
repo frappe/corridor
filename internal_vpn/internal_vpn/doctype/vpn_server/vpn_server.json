@@ -13,6 +13,8 @@
     "enroll_before",
     "status",
     "last_handshake",
+    "hub_rtt_ms",
+    "hub_unreachable",
     "report_section",
     "reported_revision",
     "apply_success",
@@ -82,6 +84,20 @@
       "read_only": 1,
       "description": "When the hub last completed a WireGuard handshake with this member.",
       "in_list_view": 1
+    },
+    {
+      "fieldname": "hub_rtt_ms",
+      "label": "Hub Round Trip (ms)",
+      "fieldtype": "Float",
+      "read_only": 1,
+      "description": "This server's ping to the hub through the tunnel, from its latest report. 0 when unknown."
+    },
+    {
+      "fieldname": "hub_unreachable",
+      "label": "Hub Unreachable",
+      "fieldtype": "Check",
+      "read_only": 1,
+      "description": "The server's latest ping to the hub through the tunnel got no answer, though its WireGuard handshake may still work."
     },
     {
       "fieldname": "report_section",

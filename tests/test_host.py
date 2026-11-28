@@ -259,7 +259,7 @@ class UpdateTests(unittest.TestCase):
         with self.assertRaises(OSError):
             self.update(apply=OSError)
         self.assertEqual(json.loads((self.state / "revision.json").read_text())["revision"], 3)
-        self.reported.assert_called_once_with(3, None)
+        self.reported.assert_called_once_with(3, None, None)
 
     def test_unavailable_control_plane_does_not_apply_cached_membership(self):
         with (
@@ -274,7 +274,49 @@ class UpdateTests(unittest.TestCase):
         with self.assertRaises(OSError):
             self.update(report=OSError("report unreachable"))
         self.applied.assert_called_once_with(SNAPSHOT)
-        self.reported.assert_called_once_with(3, WireGuard.digest(SNAPSHOT))
+        self.reported.assert_called_once_with(3, WireGuard.digest(SNAPSHOT), None)
+
+    def test_spokes_report_a_ping_to_the_hub(self):
+        self.host = Host(
+            dict(
+                CONFIG,
+                name="atlas",
+                address="100.100.64.2",
+                public_key=key(2),
+                topology="spoke",
+                hub_public_key=key(1),
+            )
+        )
+        hub = {
+            "public_key": key(1),
+            "address": "100.100.64.1",
+            "endpoint": "192.0.2.1:51820",
+            "allowed_ips": "100.100.64.0/24",
+        }
+        snapshot = dict(
+            SNAPSHOT,
+            name="atlas",
+            topology="spoke",
+            address="100.100.64.2",
+            public_key=key(2),
+            peers=[hub],
+            access=None,
+        )
+        for ping, sent in (
+            (
+                {"address": "100.100.64.1", "reachable": True, "rtt_ms": 1.5},
+                {"reachable": True, "rtt_ms": 1.5},
+            ),
+            (
+                {"address": "100.100.64.1", "reachable": False, "rtt_ms": None},
+                {"reachable": False, "rtt_ms": None},
+            ),
+            (ValueError("Probe could not execute"), None),
+        ):
+            with self.subTest(ping=ping), patch.object(Host, "ping", side_effect=[ping]) as probe:
+                self.update(snapshot)
+            probe.assert_called_once_with("100.100.64.1")
+            self.reported.assert_called_once_with(3, WireGuard.digest(snapshot), sent)
 
     def test_https_only_and_no_redirects(self):
         for url in (

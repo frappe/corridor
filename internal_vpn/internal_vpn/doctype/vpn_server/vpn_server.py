@@ -30,6 +30,8 @@ class VPNServer(VPNMember):
         apply_success: DF.Check
         enabled: DF.Check
         enroll_before: DF.Datetime | None
+        hub_rtt_ms: DF.Float
+        hub_unreachable: DF.Check
         label: DF.Data
         last_handshake: DF.Datetime | None
         public_key: DF.Data | None
@@ -166,17 +168,42 @@ class VPNServer(VPNMember):
         return self.load_locked().get_configuration(self)
 
     @frappe.whitelist(methods=["POST"])
-    def report(self, revision: int, success: bool, agent: str, digest: str | None = None) -> dict:
+    def report(
+        self,
+        revision: int,
+        success: bool,
+        agent: str,
+        digest: str | None = None,
+        hub_ping: dict | None = None,
+    ) -> dict:
         """Record applied state. Status compares its digest with current membership."""
         self.check_permission("agent")
         if revision < 1:
             frappe.throw(_("Expected a positive integer revision"))
         if success and not re.fullmatch(r"[0-9a-f]{64}", digest or ""):
             frappe.throw(_("Expected the applied configuration digest"))
-        self.record_report(self.load_locked(), revision, digest if success else None, agent)
+        if hub_ping is not None and not self.is_hub_ping(hub_ping):
+            frappe.throw(_("Expected the ping to the hub: reachable, and the round trip in milliseconds"))
+        self.record_report(self.load_locked(), revision, digest if success else None, agent, hub_ping)
         return {"accepted": True}
 
-    def record_report(self, network, revision: int, digest: str | None, agent: str | None = None):
+    @staticmethod
+    def is_hub_ping(ping: dict) -> bool:
+        if set(ping) != {"reachable", "rtt_ms"} or type(ping["reachable"]) is not bool:
+            return False
+        rtt = ping["rtt_ms"]
+        if not ping["reachable"]:
+            return rtt is None
+        return type(rtt) in (int, float) and 0 <= rtt < 60000
+
+    def record_report(
+        self,
+        network,
+        revision: int,
+        digest: str | None,
+        agent: str | None = None,
+        hub_ping: dict | None = None,
+    ):
         """Record what the host applied; None means applying failed. A spoke sends the digest of its
         agent; the hub runs the app's own code."""
         if not (self.reported_revision or 0) <= revision <= network.revision:
@@ -188,6 +215,8 @@ class VPNServer(VPNMember):
                 "reported_digest": digest,
                 "reported_at": frappe.utils.now_datetime(),
                 "agent_outdated": self.name != network.hub and agent != WireGuard.agent_digest(),
+                "hub_rtt_ms": (hub_ping or {}).get("rtt_ms") or 0,
+                "hub_unreachable": bool(hub_ping) and not hub_ping["reachable"],
             },
             update_modified=False,
         )
