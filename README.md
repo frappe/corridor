@@ -1,6 +1,6 @@
 # Internal VPN
 
-A Frappe app that runs a hub-and-spoke WireGuard network for internal servers and engineer devices ([frappe/central#641](https://github.com/frappe/central/issues/641)). Proof of concept, tested on `ubuntu-dev` only.
+A Frappe app that runs a hub-and-spoke WireGuard network for internal servers and engineer devices ([frappe/central#641](https://github.com/frappe/central/issues/641)). Not in production yet.
 
 ```text
 Engineer devices --WireGuard--> Hub --WireGuard--> Servers (Central, Atlas, Cargo, ...)
@@ -18,13 +18,13 @@ Engineer devices --WireGuard--> Hub --WireGuard--> Servers (Central, Atlas, Carg
 
 | Path | Purpose |
 | --- | --- |
-| `internal_vpn/internal_vpn/doctype/vpn_network` | The network settings (Single): subnet, hub, revisions, server status, user hooks. Shared member rules |
+| `internal_vpn/internal_vpn/doctype/vpn_network` | The network settings (Single): subnet, hub, revisions, server status, the hub apply job, request checks for guests and VPN-only Desk, user hooks. Shared member rules |
 | `internal_vpn/internal_vpn/doctype/vpn_server` | A hub or service host: key, enablement, configuration, reports, status |
-| `internal_vpn/internal_vpn/notification` | **VPN Server Health** tells managers when a server turns Failed or Stale and when it recovers. **VPN Device Registered** tells them about every new device |
 | `internal_vpn/internal_vpn/doctype/vpn_device` | An engineer's device: key, enablement, configuration |
 | `internal_vpn/internal_vpn/doctype/vpn_access` | Grants one engineer's devices access to one server, optionally limited to ports |
+| `internal_vpn/internal_vpn/notification` | **VPN Server Health** tells managers when a server turns Failed or Stale and when it recovers. **VPN Device Registered** tells them about every new device |
 | `internal_vpn/internal_vpn/telemetry.py` | Optional: the hub sends VPN health to Datum every 5 minutes |
-| `internal_vpn/host.py` | Host agent: `enroll`, `update`, `upgrade`, `measure`. Standard library only. The hub job imports it |
+| `internal_vpn/host.py` | Host agent: `enroll`, `update`, `upgrade`. Standard library only. The hub job imports it |
 | `deploy/` | Hub firewall and its unit, sudoers rule, the VPN Desk entrance for nginx, and the [host guide](deploy/README.md) |
 
 ## Roles
@@ -69,4 +69,3 @@ The host agent tests need no site. The others need a throwaway site with this ap
 ## Open work
 
 - Restrict internal endpoints of Central, Atlas and Cargo to the VPN, as [VPN-only Desk](deploy/README.md#vpn-only-desk) does for this site.
-- Send metrics to Datum and alert through Insights and Raven.

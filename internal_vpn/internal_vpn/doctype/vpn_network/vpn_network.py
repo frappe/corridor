@@ -13,6 +13,7 @@ from werkzeug.exceptions import abort
 from werkzeug.utils import redirect
 
 from internal_vpn.host import MAX_PEERS, Host, WireGuard
+from internal_vpn.internal_vpn.telemetry import Telemetry
 
 MEMBER_ROLES = {"VPN Server": "VPN Host", "VPN Device": "VPN Engineer"}
 MEMBER_OWNERS = {"VPN Server": "user", "VPN Device": "owner"}
@@ -77,17 +78,15 @@ class VPNNetwork(Document):
         for field in SYSTEM_FIELDS:
             self.set(field, locked.get(field))
         if self.subnet:
-            self.subnet = str(parse(WireGuard.parse_subnet, self.subnet))
+            self.subnet = str(parse_or_throw(WireGuard.parse_subnet, self.subnet))
         if self.subnet != before.subnet and any(
             frappe.db.get_value(doctype, {}, for_update=True) for doctype in MEMBER_ROLES
         ):
             frappe.throw(_("Change the subnet before adding servers or devices"))
         if self.hub_endpoint:
-            self.hub_endpoint = parse(WireGuard.parse_endpoint, self.hub_endpoint)
+            self.hub_endpoint = parse_or_throw(WireGuard.parse_endpoint, self.hub_endpoint)
         self.validate_hub(before.hub)
         if self.telemetry and self.telemetry != before.telemetry:
-            from internal_vpn.internal_vpn.telemetry import Telemetry
-
             Telemetry(self).credential()
         if any(
             self.get(field) != before.get(field)
@@ -129,7 +128,7 @@ class VPNNetwork(Document):
         deadline = add_to_date(now_datetime(), minutes=-(cint(self.stale_minutes) or 5))
         servers = frappe.qb.get_query("VPN Server", fields=["*"], order_by="name asc", for_update=True)
         for server in servers.run(as_dict=True):
-            status = self.server_status(server, hub, members, deadline)
+            status = self.get_server_status(server, hub, members, deadline)
             if status != server.status:
                 frappe.get_doc("VPN Server", server.name).db_set("status", status, update_modified=False)
 
@@ -148,7 +147,7 @@ class VPNNetwork(Document):
                 if not member.last_handshake or abs((seen - member.last_handshake).total_seconds()) >= 60:
                     frappe.db.set_value(doctype, member.name, "last_handshake", seen, update_modified=False)
 
-    def server_status(self, server, hub, members, deadline) -> str:
+    def get_server_status(self, server, hub, members, deadline) -> str:
         """A missing report outranks the applied state: the host may have stopped running."""
         if not server.reported_at:
             return "Never Reported" if get_datetime(server.creation) < deadline else "Pending"
@@ -195,6 +194,7 @@ class VPNNetwork(Document):
         except (TypeError, ValueError):
             return False
 
+    @property
     def desk_url(self) -> str | None:
         address = frappe.db.get_value("VPN Server", self.hub, "address") if self.hub else None
         return f"http://{address}" if address else None
@@ -358,6 +358,56 @@ class VPNNetwork(Document):
         ):
             self.advance_revision()
 
+    def apply_on_hub(self):
+        """Apply membership to the hub's own interface. Only the hub's site has `internal_vpn_interface`."""
+        interface = frappe.conf.get("internal_vpn_interface")
+        if not interface or not self.hub:
+            return
+        hub = frappe.get_doc("VPN Server", self.hub, for_update=True)
+        config = {"name": hub.name, "address": hub.address, "public_key": hub.public_key}
+        host = Host({**config, "interface": interface, "subnet": self.subnet, "topology": "hub"}, sudo=True)
+        state = Path(frappe.conf.get("internal_vpn_state_dir") or "/var/lib/internal-vpn")
+        try:
+            host.converge(
+                state,
+                lambda: self.get_configuration(hub),
+                lambda revision, digest: hub.record_report(self, revision, digest),
+            )
+            host.stage = "handshakes"
+            self.record_handshakes(host.wireguard.handshakes())
+        except Exception:  # noqa: BLE001 - keep the recorded failure report instead of rolling it back
+            frappe.log_error(title=f"Internal VPN hub apply failed at {host.stage}")
+
+    def check_request(self):
+        """Guests reach only sign-in, and with VPN-Only Desk on, staff reach this site only over the VPN."""
+        user = frappe.session.user
+        if user in ("", "Guest"):
+            self.check_guest()
+        elif (
+            not frappe.request.path.startswith("/api/method/frappe.realtime.")
+            and self.needs_vpn(user)
+            and not self.request_over_vpn()
+        ):
+            raise frappe.PermissionError(_("Use the VPN to reach this site"))
+
+    def check_guest(self):
+        """Frappe runs a `cmd` form field on any path, so it is checked as the method it names."""
+        if len(frappe.get_request_header("Authorization", "").split(" ")) == 2:
+            return  # Frappe refuses a token that did not sign in, right after the auth hooks
+        request = frappe.request
+        cmd = frappe.form_dict.cmd
+        path = f"/api/method/{cmd}" if cmd else request.path.rstrip("/") or "/"
+        if path in GUEST_PATHS or (path.startswith(GUEST_PATH_PREFIXES) and ".." not in path):
+            return
+        log = frappe.logger("internal_vpn.guest")
+        log.setLevel(logging.INFO)  # Frappe keeps only errors outside developer mode
+        log.info("%s %s %r from %s", self.guest_requests, request.method, path, frappe.local.request_ip)
+        if self.guest_requests != "Deny":
+            return
+        if request.method in ("GET", "HEAD") and not cmd and not path.startswith("/api/"):
+            abort(redirect("/login?" + urlencode({"redirect-to": request.full_path.rstrip("?")})))
+        raise frappe.PermissionError
+
 
 class VPNMember(Document):
     """A VPN Server or VPN Device. It holds one address until deleted; membership changes advance
@@ -377,7 +427,9 @@ class VPNMember(Document):
             for field in self.system_fields:
                 self.set(field, before.get(field))
         # A server has no key until it enrolls; devices require one in their DocType.
-        self.public_key = parse(WireGuard.validate_public_key, self.public_key) if self.public_key else None
+        self.public_key = (
+            parse_or_throw(WireGuard.validate_public_key, self.public_key) if self.public_key else None
+        )
         if self.public_key and any(
             frappe.db.get_value(
                 doctype, {"public_key": self.public_key, "name": ("!=", self.name)}, for_update=True
@@ -410,7 +462,7 @@ class VPNMember(Document):
         return network
 
 
-def parse(parser, value):
+def parse_or_throw(parser, value):
     try:
         return parser(value)
     except (TypeError, ValueError) as error:
@@ -422,60 +474,13 @@ def has_desk_access() -> bool:
 
 
 def apply_hub():
-    """Apply current membership to the hub's own interface. Runs as a job on the hub's site,
-    which `internal_vpn_interface` marks."""
-    interface = frappe.conf.get("internal_vpn_interface")
-    network = VPNNetwork.load_locked()
-    if not interface or not network.hub:
-        return
-    hub = frappe.get_doc("VPN Server", network.hub, for_update=True)
-    config = {"name": hub.name, "address": hub.address, "public_key": hub.public_key}
-    host = Host({**config, "interface": interface, "subnet": network.subnet, "topology": "hub"}, sudo=True)
-    state = Path(frappe.conf.get("internal_vpn_state_dir") or "/var/lib/internal-vpn")
-    try:
-        host.converge(
-            state,
-            lambda: network.get_configuration(hub),
-            lambda revision, digest: hub.record_report(network, revision, digest),
-        )
-        host.stage = "handshakes"
-        network.record_handshakes(host.wireguard.handshakes())
-    except Exception:  # noqa: BLE001 - keep the recorded failure report instead of rolling it back
-        frappe.log_error(title=f"Internal VPN hub apply failed at {host.stage}")
+    """Scheduled, and enqueued after membership changes."""
+    VPNNetwork.load_locked().apply_on_hub()
 
 
 def check_request():
-    """Auth hook: guests reach only sign-in, and with VPN-Only Desk on, staff reach this site only
-    over the VPN."""
-    user = frappe.session.user
-    if user in ("", "Guest"):
-        check_guest()
-        return
-    if frappe.request.path.startswith("/api/method/frappe.realtime."):
-        return
-    network = frappe.get_cached_doc("VPN Network")
-    if network.needs_vpn(user) and not network.request_over_vpn():
-        raise frappe.PermissionError(_("Use the VPN to reach this site"))
-
-
-def check_guest():
-    """Frappe runs a `cmd` form field on any path, so it is checked as the method it names."""
-    if len(frappe.get_request_header("Authorization", "").split(" ")) == 2:
-        return  # Frappe refuses a token that did not sign in, right after the auth hooks
-    request = frappe.request
-    cmd = frappe.form_dict.cmd
-    path = f"/api/method/{cmd}" if cmd else request.path.rstrip("/") or "/"
-    if path in GUEST_PATHS or (path.startswith(GUEST_PATH_PREFIXES) and ".." not in path):
-        return
-    mode = frappe.get_cached_doc("VPN Network").guest_requests
-    log = frappe.logger("internal_vpn.guest")
-    log.setLevel(logging.INFO)  # Frappe keeps only errors outside developer mode
-    log.info("%s %s %r from %s", mode, request.method, path, frappe.local.request_ip)
-    if mode != "Deny":
-        return
-    if request.method in ("GET", "HEAD") and not cmd and not path.startswith("/api/"):
-        abort(redirect("/login?" + urlencode({"redirect-to": request.full_path.rstrip("?")})))
-    raise frappe.PermissionError
+    """Auth hook."""
+    frappe.get_cached_doc("VPN Network").check_request()
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])  # nosemgrep
@@ -486,10 +491,10 @@ def login_via_key(key: str):
 
     network = frappe.get_cached_doc("VPN Network")
     user = frappe.cache.get_value(f"one_time_login_key:{key}")
-    if user and network.needs_vpn(user) and not network.request_over_vpn() and network.desk_url():
+    if user and network.needs_vpn(user) and not network.request_over_vpn() and network.desk_url:
         frappe.local.response["type"] = "redirect"
         frappe.local.response["location"] = (
-            f"{network.desk_url()}/api/method/frappe.www.login.login_via_key?{urlencode({'key': key})}"
+            f"{network.desk_url}/api/method/frappe.www.login.login_via_key?{urlencode({'key': key})}"
         )
         return
     frappe_login_via_key(key)
@@ -501,8 +506,7 @@ def refresh_statuses():
 
 
 def on_user_change(user, method=None):
-    if frappe.db.table_exists("VPN Server"):
-        VPNNetwork.load_locked().on_user_change(user, method)
+    VPNNetwork.load_locked().on_user_change(user, method)
 
 
 def after_install():

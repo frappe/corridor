@@ -213,7 +213,7 @@ class VPNServer(VPNMember):
                 "reported_revision": revision,
                 "apply_success": digest is not None,
                 "reported_digest": digest,
-                "reported_at": frappe.utils.now_datetime(),
+                "reported_at": now_datetime(),
                 "agent_outdated": self.name != network.hub and agent != WireGuard.agent_digest(),
                 "hub_rtt_ms": (hub_ping or {}).get("rtt_ms") or 0,
                 "hub_unreachable": bool(hub_ping) and not hub_ping["reachable"],

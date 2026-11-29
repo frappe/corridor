@@ -1,6 +1,4 @@
-import frappe
-
-from internal_vpn.internal_vpn.doctype.vpn_network.vpn_network import VPNMember
+from internal_vpn.internal_vpn.doctype.vpn_network.vpn_network import VPNMember, VPNNetwork
 
 
 class VPNDevice(VPNMember):
@@ -22,6 +20,6 @@ class VPNDevice(VPNMember):
     # end: auto-generated types
 
     def onload(self):
-        network = frappe.get_doc("VPN Network")
+        network = VPNNetwork.load_locked()
         if network.hub:
             self.set_onload("configuration", network.get_configuration(self))

@@ -17,7 +17,7 @@ frappe.ui.form.on("VPN Server", {
 				frappe.utils.copy_to_clipboard(enrollment.command)
 			);
 		}
-		if (!frm.is_new() && frm.perm[0]?.write)
+		if (!frm.is_new() && frm.has_perm("write"))
 			frm.add_custom_button(__("New Enrollment"), () =>
 				frappe.confirm(
 					__("Remove {0}'s key and token, and open a new enrollment window?", [frm.doc.label]),

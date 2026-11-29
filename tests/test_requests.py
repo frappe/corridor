@@ -61,7 +61,7 @@ class MembershipTests(unittest.TestCase):
                         "roles": [{"role": role}],
                     }
                 ).insert()
-        frappe.db.commit()
+        frappe.db.commit()  # HTTP requests use other connections  # nosemgrep
 
     @classmethod
     def tearDownClass(cls):
@@ -93,7 +93,7 @@ class MembershipTests(unittest.TestCase):
             user.enabled = 1
             user.set("roles", [{"role": ROLES[email]}])
             user.save()
-        frappe.db.commit()
+        frappe.db.commit()  # HTTP requests use other connections  # nosemgrep
         self.save_network(subnet="100.100.64.0/24")
         self.hub = self.server(HUB, key(1))
         self.save_network(hub=self.hub.name, hub_endpoint="192.0.2.1:51820")
@@ -178,7 +178,7 @@ class MembershipTests(unittest.TestCase):
         doc.api_key, secret = frappe.generate_hash(length=16), frappe.generate_hash(length=32)
         doc.api_secret = secret
         doc.save()
-        frappe.db.commit()
+        frappe.db.commit()  # HTTP requests use other connections  # nosemgrep
         return {"Authorization": f"token {doc.api_key}:{secret}"}
 
     def test_vpn_only_desk_keeps_staff_on_the_vpn(self):
@@ -360,7 +360,7 @@ class MembershipTests(unittest.TestCase):
         user.save()
         cargo = frappe.get_doc("User", other.user)
         foreign = {"Authorization": f"token {cargo.api_key}:{cargo.get_password('api_secret')}"}
-        frappe.db.commit()
+        frappe.db.commit()  # HTTP requests use other connections  # nosemgrep
         path = "/api/method/run_doc_method"
         payload = {"dt": "VPN Server", "dn": self.hub.name, "method": "get_configuration", "args": {}}
         with self.http() as client:

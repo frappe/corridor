@@ -5,14 +5,12 @@ Host provisioning owns `ivpn0`, its private key, address and firewall. This guid
 ## Decide at deployment
 
 - **Hub endpoint:** `203.0.113.10:51820` or `[2001:db8::1]:51820`. Engineers on IPv4-only networks cannot reach an IPv6-only hub.
-- **Subnet:** inside `100.64.0.0/10`. It cannot change later.
-- **Spokes:** which servers join, and which ports each opens on `ivpn0`. Every member can reach every spoke.
+- **Spokes:** which servers join, and which ports each opens on `ivpn0`.
 
 ## Prerequisites
 
-- Root, Python 3.10+ and `wg` on spokes; `wg`, `nft` and the bench on the hub. Run everything in the host's own network namespace.
-- `ivpn0` with a key generated on the host and the address from registration.
-- Hub only: no NAT. [Start at boot](#start-at-boot) sets forwarding, redirects and the firewall.
+- Root, Python 3.10+ and `wg` on spokes; `wg`, `nft` and the bench on the hub.
+- Hub only: `ivpn0` with a key generated on the host and the address from its VPN Server, and no NAT. [Start at boot](#start-at-boot) sets forwarding, redirects and the firewall.
 - Spokes: HTTPS to the VPN app that does not go through the tunnel.
 
 ## Frappe Cloud
@@ -85,7 +83,7 @@ The firewall loads before `ivpn0`. It blocks hub services from members and start
 | Add an engineer | Manager: **Invite Engineer** on VPN Network. Engineer: accept the email, create a VPN Device, import the configuration it shows. Later sign-ins use the email link on the login page. |
 | Disable a member | Clear **Enabled**. The hub's status in the VPN Server list turns Current once applied. |
 | Watch connections | The VPN Device list shows each device Connected, Seen some time ago, or Never connected, from the hub's latest WireGuard handshake. Servers show **Last Handshake** too. Never connected while the hub is Current points at the device's network. |
-| Watch servers | The VPN Server list shows each server Current, Pending, Failed, Stale or Never Reported (its host is not set up yet). **VPN Server Health** notifies managers when one turns Failed or Stale, and when it recovers. Set **Stale After (Minutes)** on VPN Network. Status needs the scheduler. To stop alerts, disable the notification. |
+| Watch servers | The VPN Server list shows each server Current, Pending, Failed, Stale or Never Reported (its host is not set up yet). **VPN Server Health** notifies managers when one turns Failed or Stale, and when it recovers. Each spoke also shows **Hub Round Trip (ms)** and **Hub Unreachable** from its last ping to the hub. Set **Stale After (Minutes)** on VPN Network. Status needs the scheduler. To stop alerts, disable the notification. |
 | Limit access | Create a VPN Access record per engineer and server, with ports if needed. Then turn on **Access Control** on VPN Network. Until then, every device reaches every server. |
 | Revoke a user | Disable the user or remove their VPN role. |
 | Free an address | Delete a disabled member after the hub has applied the change. |
@@ -135,7 +133,6 @@ All are off by default.
 
 | Setting | Turn on |
 | --- | --- |
-| Two-factor login | System Settings > Enable Two Factor Auth |
 | Backups | Schedule site backups. Keep each host's `/var/lib/internal-vpn` |
 | Datum telemetry | VPN Network > **Datum Telemetry**. See [Telemetry](#telemetry) |
 
@@ -187,11 +184,3 @@ An Insights alert sends on each run while its condition holds, and sends nothing
     ```
 
 5. Set `internal_vpn_interface` back on the hub and start the spoke timers. Confirm every server is Current and reachable, then restore traffic. Never delete watermarks or lower revisions.
-
-## Measure
-
-```sh
-sudo python3 /opt/internal-vpn/host.py measure --config /etc/internal-vpn/host.json --probe 100.100.64.1 --unit internal-vpn-update.service
-```
-
-Run it on a spoke. It prints handshake age, byte counters, ping results and the updater's last result, and reads no private keys.

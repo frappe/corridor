@@ -3,7 +3,7 @@ from frappe import _
 from frappe.model.document import Document
 
 from internal_vpn.host import WireGuard
-from internal_vpn.internal_vpn.doctype.vpn_network.vpn_network import VPNNetwork, parse
+from internal_vpn.internal_vpn.doctype.vpn_network.vpn_network import VPNNetwork, parse_or_throw
 
 
 class VPNAccess(Document):
@@ -24,7 +24,7 @@ class VPNAccess(Document):
 
     def validate(self):
         network = VPNNetwork.load_locked()
-        self.ports = parse(WireGuard.parse_ports, self.ports or "")
+        self.ports = parse_or_throw(WireGuard.parse_ports, self.ports or "")
         if self.server == network.hub:
             frappe.throw(_("The hub is not a service; grant access to a spoke"))
         if frappe.db.get_value(
