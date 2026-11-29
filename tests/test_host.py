@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import internal_vpn.host as agent
-from internal_vpn.host import NFT, ControlPlane, Host, NoRedirect, Spoke, WireGuard, main
+from internal_vpn.host import NFT, PEERS_PER_SET, WG, ControlPlane, Host, NoRedirect, Spoke, WireGuard, main
 
 
 def key(byte):
@@ -135,12 +135,12 @@ class UpdateTests(unittest.TestCase):
         columns = ["\n".join(f"{row[0]}\t{row[i]}" for row in rows) for i in (1, 2, 3)]
         with (
             patch.object(WireGuard, "show", side_effect=[(host or self.host).public_key, *columns]),
-            patch.object(WireGuard, "set_peer") as set_peer,
+            patch.object(WireGuard, "set_peers") as set_peers,
             patch.object(WireGuard, "execute") as execute,
         ):
             (host or self.host).apply(snapshot)
         self.nft = [call.kwargs["input"] for call in execute.call_args_list if call.args[0] == NFT]
-        return [call.args for call in set_peer.call_args_list]
+        return [change for call in set_peers.call_args_list for change in call.args[0]]
 
     def test_port_lists_are_merged_and_bounded(self):
         self.assertEqual(WireGuard.parse_ports(""), "")
@@ -213,6 +213,23 @@ class UpdateTests(unittest.TestCase):
         self.assertIn("100.100.64.2/32", calls[1])
         self.assertNotIn("private-key", str(calls))
 
+    def test_peer_changes_go_in_ordered_batches(self):
+        changes = [(key(9), "remove")] + [
+            (f"peer-{n}", "allowed-ips", f"100.100.{n // 250}.{n % 250 + 1}/32")
+            for n in range(PEERS_PER_SET * 2)
+        ]
+        with patch.object(WireGuard, "execute") as execute:
+            self.host.wireguard.set_peers(changes)
+        calls = [call.args for call in execute.call_args_list]
+        self.assertEqual(len(calls), 3)
+        self.assertTrue(all(call[:3] == (WG, "set", "ivpn0") for call in calls))
+        self.assertEqual(calls[0][3:6], ("peer", key(9), "remove"))
+        sent = [part for call in calls for part in call[3:]]
+        self.assertEqual(sent, [part for change in changes for part in ("peer", *change)])
+        with patch.object(WireGuard, "execute") as execute:
+            self.host.wireguard.set_peers([])
+        execute.assert_not_called()
+
     def test_unchanged_peers_are_skipped_and_drift_is_corrected(self):
         self.assertEqual(self.apply((key(2), "100.100.64.2/32", "198.51.100.7:4000", "off")), [])
         for drift in (("100.100.64.9/32", "(none)", "off"), ("100.100.64.2/32", "(none)", "25")):
@@ -234,15 +251,11 @@ class UpdateTests(unittest.TestCase):
     def test_wrong_interface_identity_prevents_mutation(self):
         with (
             patch.object(WireGuard, "show", return_value=key(7)),
-            patch.object(WireGuard, "set_peer") as set_peer,
+            patch.object(WireGuard, "set_peers") as set_peers,
             self.assertRaises(ValueError),
         ):
             self.host.apply(SNAPSHOT)
-        set_peer.assert_not_called()
-
-    def test_namespace_config_cannot_target_the_host_interface(self):
-        with self.assertRaises(ValueError):
-            Host(dict(CONFIG, namespace="old-lab"))
+        set_peers.assert_not_called()
 
     def update(self, snapshot=SNAPSHOT, apply=None, report=None):
         with (
@@ -302,16 +315,11 @@ class UpdateTests(unittest.TestCase):
             peers=[hub],
             access=None,
         )
+        reachable, unreachable = {"reachable": True, "rtt_ms": 1.5}, {"reachable": False, "rtt_ms": None}
         for ping, sent in (
-            (
-                {"address": "100.100.64.1", "reachable": True, "rtt_ms": 1.5},
-                {"reachable": True, "rtt_ms": 1.5},
-            ),
-            (
-                {"address": "100.100.64.1", "reachable": False, "rtt_ms": None},
-                {"reachable": False, "rtt_ms": None},
-            ),
-            (ValueError("Probe could not execute"), None),
+            (reachable, reachable),
+            (unreachable, unreachable),
+            (ValueError("no probe"), None),
         ):
             with self.subTest(ping=ping), patch.object(Host, "ping", side_effect=[ping]) as probe:
                 self.update(snapshot)
@@ -366,48 +374,11 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(self.host.stage, "apply")
 
 
-class MeasureTests(unittest.TestCase):
+class PingTests(unittest.TestCase):
     def setUp(self):
         self.host = Host(CONFIG)
 
-    def test_measurements_have_no_secrets_and_only_read(self):
-        shown = [key(1), f"{key(2)} 90\n{key(3)} 0", f"{key(2)} 100 200\n{key(3)} 0 0", key(1)]
-        with patch.object(WireGuard, "show", side_effect=shown) as show, patch("time.time", return_value=100):
-            result = self.host.measure()
-        peers = {peer["public_key"]: peer for peer in result["peers"]}
-        self.assertEqual(peers[key(2)]["handshake_age_seconds"], 10)
-        self.assertIsNone(peers[key(3)]["handshake_age_seconds"])
-        self.assertEqual(peers[key(2)]["rx_bytes"], 100)
-        self.assertNotIn(CONFIG["token"], json.dumps(result))
-        self.assertEqual(
-            [call.args[0] for call in show.call_args_list],
-            ["public-key", "latest-handshakes", "transfer", "public-key"],
-        )
-
-    def test_future_handshake_has_no_age(self):
-        shown = [key(1), f"{key(2)} 101", f"{key(2)} 1 2", key(1)]
-        with patch.object(WireGuard, "show", side_effect=shown), patch("time.time", return_value=100):
-            self.assertIsNone(self.host.measure()["peers"][0]["handshake_age_seconds"])
-
-    def test_changed_membership_or_identity_fails(self):
-        for shown in ([key(9)], [key(1), f"{key(2)} 10", "", key(1)], [key(1), "", "", key(9)]):
-            with patch.object(WireGuard, "show", side_effect=shown), self.assertRaises(ValueError):
-                self.host.measure()
-
-    def test_probes_must_be_other_vpn_addresses(self):
-        for address in (
-            "1.1.1.1",
-            "example.com",
-            "100.100.64.0",
-            "100.100.64.255",
-            "100.100.64.1",
-            "100.100.64.2;id",
-        ):
-            with patch.object(WireGuard, "show") as show, self.assertRaises(ValueError):
-                self.host.measure([address])
-            show.assert_not_called()
-
-    def test_probe_distinguishes_no_reply_error_and_latency(self):
+    def test_ping_distinguishes_no_reply_error_and_latency(self):
         for code, output, reachable in ((0, "64 bytes time=1.25 ms", True), (1, "", False)):
             with patch.object(
                 WireGuard, "execute", return_value=SimpleNamespace(returncode=code, stdout=output)
@@ -420,32 +391,6 @@ class MeasureTests(unittest.TestCase):
             self.assertRaises(ValueError),
         ):
             self.host.ping("100.100.64.2")
-
-    def test_malformed_counters_fail(self):
-        for raw in (f"{key(2)} -1", f"{key(2)} nan", f"{key(2)} 1 2", f"{key(2)} 1\n{key(2)} 2"):
-            with self.assertRaises(ValueError):
-                Host.parse_counters(raw, 1)
-
-    def test_unit_that_never_ran_has_no_result(self):
-        output = (
-            "LoadState=loaded\nActiveState=inactive\nResult=success\n"
-            "ExecMainStatus=0\nExecMainExitTimestampMonotonic=0\n"
-        )
-        with patch("subprocess.run", return_value=SimpleNamespace(stdout=output)):
-            result = Host.read_unit("internal-vpn-update.service")
-        self.assertIsNone(result["last_result"])
-        self.assertIsNone(result["last_exit_status"])
-        with (
-            patch(
-                "subprocess.run", return_value=SimpleNamespace(stdout=output.replace("loaded", "not-found"))
-            ),
-            self.assertRaises(ValueError),
-        ):
-            Host.read_unit("missing.service")
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class SpokeTests(unittest.TestCase):

@@ -9,7 +9,6 @@ import re
 import ssl
 import subprocess
 import tempfile
-import time
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
@@ -32,8 +31,9 @@ RULE_FIELDS = {"source", "destination", "ports"}
 ACCESS_TABLE = "inet internal_vpn_access"
 # Absolute paths, so a hub sudoers rule can name the exact commands.
 WG, NFT, SUDO = "/usr/bin/wg", "/usr/sbin/nft", "/usr/bin/sudo"
-UNIT_FIELDS = ("LoadState", "ActiveState", "Result", "ExecMainStatus", "ExecMainExitTimestampMonotonic")
 MAX_PEERS = 10000
+# Peers per `wg set` call, so a full hub fits in a few calls well under the kernel's argument limit.
+PEERS_PER_SET = 200
 # Paths a spoke uses; enrollment writes them.
 WIREGUARD_DIR = Path("/etc/wireguard")
 CONFIG_DIR = Path("/etc/internal-vpn")
@@ -82,7 +82,6 @@ Unit=internal-vpn-update.service
 [Install]
 WantedBy=timers.target
 """
-MAX_PROBES = 8
 # About 140 bytes per hub peer, so the response cap leaves room for MAX_PEERS.
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 
@@ -131,8 +130,13 @@ class WireGuard:
             for key, seconds in (line.split("\t", 1) for line in self.show("latest-handshakes").splitlines())
         }
 
-    def set_peer(self, public_key: str, *arguments: str):
-        self.execute(WG, "set", self.interface, "peer", public_key, *arguments)
+    def set_peers(self, changes: list[tuple[str, ...]]):
+        """Apply `(public_key, *arguments)` changes in order, in few `wg set` calls."""
+        for start in range(0, len(changes), PEERS_PER_SET):
+            arguments = [
+                part for change in changes[start : start + PEERS_PER_SET] for part in ("peer", *change)
+            ]
+            self.execute(WG, "set", self.interface, *arguments)
 
     @staticmethod
     def validate_public_key(value) -> str:
@@ -276,8 +280,6 @@ class Host:
     def __init__(self, config: dict, sudo: bool = False):
         self.config = config
         self.stage = "configuration"
-        if config.get("namespace"):
-            raise ValueError("Run the agent in its host network namespace")
         self.wireguard = WireGuard(config["interface"], sudo)
         self.subnet = WireGuard.parse_subnet(config["subnet"])
         self.address = WireGuard.parse_address(config["address"], self.subnet)
@@ -299,10 +301,9 @@ class Host:
         if not self.hub_address:
             return None
         try:
-            result = self.ping(self.hub_address)
+            return self.ping(self.hub_address)
         except (OSError, ValueError, subprocess.SubprocessError):
             return None
-        return {"reachable": result["reachable"], "rtt_ms": result["rtt_ms"]}
 
     def converge(self, state: Path, fetch, report) -> dict:
         """Fetch, validate, apply and report current membership. Runs are serialized per host.
@@ -427,8 +428,7 @@ class Host:
             raise ValueError("Interface public key does not match host identity")
         live = self.wireguard.peers()
         wanted = {peer["public_key"] for peer in snapshot["peers"]}
-        for key in sorted(set(live) - wanted):
-            self.wireguard.set_peer(key, "remove")
+        changes = [(key, "remove") for key in sorted(set(live) - wanted)]
         for peer in snapshot["peers"]:
             key, endpoint = peer["public_key"], peer["endpoint"]
             current = live.get(key)
@@ -447,7 +447,8 @@ class Host:
             ]
             if endpoint:
                 arguments += ["endpoint", endpoint]
-            self.wireguard.set_peer(key, *arguments)
+            changes.append((key, *arguments))
+        self.wireguard.set_peers(changes)
         if snapshot["topology"] == "hub":
             self.apply_access(snapshot["access"])
 
@@ -483,57 +484,6 @@ class Host:
             f"\t\ttype filter hook forward priority 10; policy accept;\n{body}\t}}\n}}\n",
         )
 
-    def measure(self, probes: list[str] = (), unit: str | None = None) -> dict:
-        """Read-only sample: per-peer handshake age and counters, optional VPN pings and updater result."""
-        self.stage = "measurement"
-        if len(probes) > MAX_PROBES:
-            raise ValueError("Too many probes")
-        targets = [WireGuard.parse_address(probe, self.subnet) for probe in probes]
-        if self.address in targets:
-            raise ValueError("Probe another VPN address")
-        if self.wireguard.show("public-key") != self.public_key:
-            raise ValueError("Interface identity changed")
-        handshakes = self.parse_counters(self.wireguard.show("latest-handshakes"), 1)
-        transfers = self.parse_counters(self.wireguard.show("transfer"), 2)
-        if handshakes.keys() != transfers.keys() or self.wireguard.show("public-key") != self.public_key:
-            raise ValueError("Interface membership changed during measurement")
-
-        now = int(time.time())
-        peers = [
-            {
-                "public_key": key,
-                "last_handshake_unix": handshakes[key][0] or None,
-                "handshake_age_seconds": now - handshakes[key][0] if 0 < handshakes[key][0] <= now else None,
-                "rx_bytes": transfers[key][0],
-                "tx_bytes": transfers[key][1],
-            }
-            for key in sorted(handshakes)
-        ]
-        return {
-            "ok": True,
-            "version": 1,
-            "observed_at_unix": now,
-            "name": self.config["name"],
-            "interface": self.wireguard.interface,
-            "address": str(self.address),
-            "peers": peers,
-            "probes": [self.ping(str(target)) for target in targets],
-            "updater": self.read_unit(unit) if unit else None,
-        }
-
-    @staticmethod
-    def parse_counters(raw: str, width: int) -> dict[str, list[int]]:
-        rows = {}
-        for line in raw.splitlines():
-            fields = line.split()
-            if len(fields) != width + 1:
-                raise ValueError("Malformed WireGuard measurement")
-            key = WireGuard.validate_public_key(fields[0])
-            if key in rows or not all(value.isdecimal() for value in fields[1:]):
-                raise ValueError("Invalid WireGuard measurement")
-            rows[key] = [int(value) for value in fields[1:]]
-        return rows
-
     def ping(self, address: str) -> dict:
         command = ("ping", "-n", "-c", "1", "-W", "1", "-I", self.wireguard.interface, "--", address)
         result = self.wireguard.execute(*command, timeout=3, check=False)
@@ -543,34 +493,7 @@ class Host:
         match = re.search(r"time[=<]([0-9.]+) ms", result.stdout)
         if result.returncode == 0 and match is None:
             raise ValueError("Missing probe latency")
-        return {
-            "address": address,
-            "reachable": result.returncode == 0,
-            "rtt_ms": float(match[1]) if match else None,
-        }
-
-    @staticmethod
-    def read_unit(unit: str) -> dict:
-        if not re.fullmatch(r"[A-Za-z0-9_.@-]+\.service", unit) or unit.startswith("-"):
-            raise ValueError("Invalid service unit")
-        output = subprocess.run(
-            ["systemctl", "show", unit, "--property=" + ",".join(UNIT_FIELDS)],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=5,
-        ).stdout
-        values = dict(line.split("=", 1) for line in output.splitlines())
-        if set(values) != set(UNIT_FIELDS) or values["LoadState"] != "loaded":
-            raise ValueError("Service unit unavailable")
-        # A unit that never ran reports Result=success, so use the exit time to tell them apart.
-        exited = int(values["ExecMainExitTimestampMonotonic"]) > 0
-        return {
-            "unit": unit,
-            "active_state": values["ActiveState"],
-            "last_result": values["Result"] if exited else None,
-            "last_exit_status": int(values["ExecMainStatus"]) if exited else None,
-        }
+        return {"reachable": result.returncode == 0, "rtt_ms": float(match[1]) if match else None}
 
 
 class Spoke:
@@ -658,11 +581,8 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     update = commands.add_parser("update", help="apply current membership")
     update.add_argument("--state", type=Path, required=True)
-    measure = commands.add_parser("measure", help="print a read-only measurement")
-    measure.add_argument("--probe", action="append", default=[], metavar="VPN_IP")
-    measure.add_argument("--unit", help="updater service unit to report")
     upgrade = commands.add_parser("upgrade", help="install this app's current agent")
-    for command in (update, measure, upgrade):
+    for command in (update, upgrade):
         command.add_argument("--config", type=Path, required=True)
     enroll = commands.add_parser("enroll", help="join the network as a spoke")
     enroll.add_argument("--url", required=True)
@@ -688,11 +608,7 @@ def main():
                 result = worker.upgrade(config)
             else:
                 worker = Host(config)
-                result = (
-                    worker.update(args.state)
-                    if args.command == "update"
-                    else worker.measure(args.probe, args.unit)
-                )
+                result = worker.update(args.state)
         print(json.dumps(result))
     except Exception:  # noqa: BLE001 - never expose credentials from command or HTTP errors
         stage = worker.stage if worker is not None else "configuration"
