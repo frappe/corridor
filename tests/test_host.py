@@ -153,7 +153,7 @@ class UpdateTests(unittest.TestCase):
         link = 'iifname "ivpn0" oifname "ivpn0"'
         servers = f"{link} ip daddr {{ 100.100.64.2 }} accept"
         common = (
-            f"{link} ct state established,related accept",
+            f"{link} ip saddr {{ 100.100.64.2 }} ct state established,related accept",
             f"{link} ip saddr {{ 100.100.64.2 }} ip daddr {{ 100.100.64.2 }} accept",
             f"{link} counter drop",
         )
@@ -173,6 +173,7 @@ class UpdateTests(unittest.TestCase):
         ):
             self.assertIn(line, script)
         self.assertNotIn(servers, script)
+        self.assertNotIn(f"{link} ct state established,related accept", script)
         spoke = Host(dict(CONFIG, topology="spoke", address="100.100.64.2", public_key=key(2)))
         hub = {"public_key": key(1), "address": "100.100.64.1", "endpoint": "192.0.2.1:51820"}
         self.apply(

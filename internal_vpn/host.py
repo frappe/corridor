@@ -454,11 +454,14 @@ class Host:
 
     def apply_access(self, access: dict):
         """Replace the hub's member-to-member rules in one nft transaction. Servers reach each other,
-        devices reach servers (only granted ones when restricted), and nothing opens a device."""
+        devices reach servers (only granted ones when restricted), and nothing opens a device.
+        Only servers' replies pass as established; every packet from a device meets the rules, so a
+        removed grant also cuts its open connections."""
         link = f'iifname "{self.wireguard.interface}" oifname "{self.wireguard.interface}"'
-        rules = [f"{link} ct state established,related accept"]
+        rules = []
         if access["services"]:
             services = f"{{ {', '.join(access['services'])} }}"
+            rules.append(f"{link} ip saddr {services} ct state established,related accept")
             rules.append(f"{link} ip saddr {services} ip daddr {services} accept")
             if not access["restricted"]:
                 rules.append(f"{link} ip daddr {services} accept")
