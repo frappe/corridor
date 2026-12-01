@@ -231,4 +231,4 @@ class VPNServer(VPNMember):
             },
             update_modified=False,
         )
-        network.refresh_statuses()
+        network.refresh_statuses(self.name)

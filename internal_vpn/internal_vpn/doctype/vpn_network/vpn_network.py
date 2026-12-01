@@ -124,13 +124,17 @@ class VPNNetwork(Document):
         self.refresh_statuses()
         return self.revision
 
-    def refresh_statuses(self):
-        """Store each server's status. A change runs the VPN Server Health notification."""
+    def refresh_statuses(self, name: str | None = None):
+        """Store each server's status, or only server `name`'s after its report. A change runs the
+        VPN Server Health notification."""
         if not self.hub:
             return
-        hub, members = self.get_membership()
+        hub, members = self.get_membership(frappe._dict(name=name) if name else None)
         deadline = add_to_date(now_datetime(), minutes=-(cint(self.stale_minutes) or 5))
-        servers = frappe.qb.get_query("VPN Server", fields=["*"], order_by="name asc", for_update=True)
+        filters = {"name": name} if name else None
+        servers = frappe.qb.get_query(
+            "VPN Server", fields=["*"], filters=filters, order_by="name asc", for_update=True
+        )
         for server in servers.run(as_dict=True):
             status = self.get_server_status(server, hub, members, deadline)
             if status != server.status:
