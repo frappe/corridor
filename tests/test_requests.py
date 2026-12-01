@@ -198,6 +198,13 @@ class MembershipTests(unittest.TestCase):
         self.assertEqual(status(manager, **public, **{"X-Forwarded-For": "100.100.64.9"}), 403)
         self.assertEqual(status(manager), 403)
         self.assertEqual(status(manager, **vpn), 200)
+        realtime = "/api/method/frappe.realtime.get_user_info"
+        with self.http(use_cookies=False) as client:
+            with client.get(realtime, headers={**manager, **public}) as response:
+                self.assertEqual(response.status_code, 200)
+            smuggled = {"cmd": "frappe.auth.get_logged_user"}
+            with client.post(realtime, headers={**manager, **public}, data=smuggled) as response:
+                self.assertEqual(response.status_code, 403)
         self.assertEqual(status(host, **public), 200)
         self.assertEqual(status(engineer, **public), 200)
         self.device()

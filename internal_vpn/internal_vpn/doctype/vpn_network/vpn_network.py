@@ -40,6 +40,10 @@ GUEST_PATHS = frozenset(
     }
 )
 GUEST_PATH_PREFIXES = ("/assets/", "/files/")
+# The realtime server checks sessions through these, from the server, not over the VPN.
+REALTIME_PATHS = frozenset(
+    {"/api/method/frappe.realtime.get_user_info", "/api/method/frappe.realtime.has_permission"}
+)
 
 
 class VPNNetwork(Document):
@@ -384,19 +388,23 @@ class VPNNetwork(Document):
         if user in ("", "Guest"):
             self.check_guest()
         elif (
-            not frappe.request.path.startswith("/api/method/frappe.realtime.")
+            self.get_request_path() not in REALTIME_PATHS
             and self.needs_vpn(user)
             and not self.request_over_vpn()
         ):
             raise frappe.PermissionError(_("Use the VPN to reach this site"))
 
+    @staticmethod
+    def get_request_path() -> str:
+        """What Frappe serves: it runs a `cmd` form field on any path, before routing."""
+        cmd = frappe.form_dict.cmd
+        return f"/api/method/{cmd}" if cmd else frappe.request.path.rstrip("/") or "/"
+
     def check_guest(self):
-        """Frappe runs a `cmd` form field on any path, so it is checked as the method it names."""
         if len(frappe.get_request_header("Authorization", "").split(" ")) == 2:
             return  # Frappe refuses a token that did not sign in, right after the auth hooks
         request = frappe.request
-        cmd = frappe.form_dict.cmd
-        path = f"/api/method/{cmd}" if cmd else request.path.rstrip("/") or "/"
+        path = self.get_request_path()
         if path in GUEST_PATHS or (path.startswith(GUEST_PATH_PREFIXES) and ".." not in path):
             return
         log = frappe.logger("internal_vpn.guest")
@@ -404,7 +412,7 @@ class VPNNetwork(Document):
         log.info("%s %s %r from %s", self.guest_requests, request.method, path, frappe.local.request_ip)
         if self.guest_requests != "Deny":
             return
-        if request.method in ("GET", "HEAD") and not cmd and not path.startswith("/api/"):
+        if request.method in ("GET", "HEAD") and not path.startswith("/api/"):
             abort(redirect("/login?" + urlencode({"redirect-to": request.full_path.rstrip("?")})))
         raise frappe.PermissionError
 
