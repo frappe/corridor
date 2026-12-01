@@ -1,6 +1,6 @@
 [Unit]
 Description=Load the internal VPN hub firewall
-Before=wg-quick@ivpn0.service internal-vpn-update.service
+Before=wg-quick@ivpn0.service
 After=nftables.service
 
 [Service]
@@ -10,3 +10,5 @@ ExecStart=/usr/sbin/nft -f /etc/internal-vpn/hub.nft
 
 [Install]
 WantedBy=multi-user.target
+# ivpn0 does not start without the firewall.
+RequiredBy=wg-quick@ivpn0.service
