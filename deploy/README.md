@@ -87,7 +87,7 @@ The firewall loads before `ivpn0`, and `ivpn0` does not start if it fails. It bl
 | Limit access | Create a VPN Access record per engineer and server, with ports if needed. Then turn on **Access Control** on VPN Network. Until then, every device reaches every server. |
 | Revoke a user | Disable the user or remove their VPN role. |
 | Free an address | Delete a disabled member after the hub has applied the change. |
-| Rotate a key | For a device, **New Configuration**. For a spoke, **New Enrollment**, then run the new command on it. For the hub, change **WireGuard Public Key**, install the new private key on `ivpn0`, and update `hub_public_key` on every spoke. |
+| Rotate a key | For a device, **New Configuration**. For a spoke, **New Enrollment**, then on the spoke run `sudo systemctl disable --now internal-vpn-update.timer wg-quick@ivpn0` and `sudo rm /etc/wireguard/ivpn0.conf /etc/internal-vpn/host.json`, and then the new command. Keep `/var/lib/internal-vpn`. For the hub, change **WireGuard Public Key**, install the new private key on `ivpn0`, and update `hub_public_key` on every spoke. |
 | Upgrade a spoke's agent | When the VPN Server list shows **Outdated Agent**, run `sudo python3 /opt/internal-vpn/host.py upgrade --config /etc/internal-vpn/host.json` on that spoke. The timer's next run uses the new agent. |
 | Rotate a host token | Change the user's API secret and `token` in `host.json`. |
 
