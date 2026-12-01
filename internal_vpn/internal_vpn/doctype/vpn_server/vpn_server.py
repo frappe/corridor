@@ -4,6 +4,7 @@ from urllib.parse import urlencode
 
 import frappe
 from frappe import _
+from frappe.permissions import ALL_USER_ROLE, GUEST_ROLE
 from frappe.share import add_docshare
 from frappe.utils import add_to_date, get_datetime, get_url, now_datetime
 
@@ -66,6 +67,8 @@ class VPNServer(VPNMember):
             return
         if not VPNNetwork.is_eligible(self.user, self.doctype):
             frappe.throw(_("The host user must be enabled and have the VPN Host role"))
+        if not self.has_dedicated_user:
+            frappe.throw(_("The host user must have only the VPN Host role"))
         if frappe.db.exists(self.doctype, {"user": self.user}):
             frappe.throw(_("Use one dedicated host user per server"))
 
@@ -77,7 +80,7 @@ class VPNServer(VPNMember):
 
     def onload(self):
         """The enrollment command for a server that has no key yet, while its window is open."""
-        if self.public_key or not self.has_permission("write"):
+        if self.public_key or not self.has_permission("write") or not self.has_dedicated_user:
             return
         expired = not self.enroll_before or now_datetime() > get_datetime(self.enroll_before)
         user = frappe.get_doc("User", self.user)
@@ -106,8 +109,16 @@ class VPNServer(VPNMember):
         user.insert(ignore_permissions=True)
         return user.name
 
+    @property
+    def has_dedicated_user(self) -> bool:
+        """Managers see this user's token, so it must not hold more than the VPN Host role.
+        Frappe gives Administrator every role."""
+        return set(frappe.get_roles(self.user)) <= {"VPN Host", ALL_USER_ROLE, GUEST_ROLE}
+
     def issue_token(self) -> str:
         """A new API secret for the host user. The previous one stops working."""
+        if not self.has_dedicated_user:
+            frappe.throw(_("The host user must have only the VPN Host role"))
         user = frappe.get_doc("User", self.user)
         user.api_key = user.api_key or frappe.generate_hash(length=15)
         secret = frappe.generate_hash(length=15)

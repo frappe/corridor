@@ -41,6 +41,19 @@ class TestVPNServer(VPNTestCase):
             with self.subTest(user=user), self.assertRaises(frappe.ValidationError):
                 self.server(user, key(4))
 
+    def test_only_dedicated_host_users_get_credentials(self):
+        """Managers see a host user's token, so it never belongs to a user with more than VPN Host."""
+        self.act("Administrator", lambda: frappe.get_doc("User", SPOKE).add_roles("VPN Manager"))
+        for user in ("Administrator", SPOKE):
+            with self.subTest(user=user), self.assertRaises(frappe.ValidationError):
+                self.server(user, None)
+        server = self.new_server()
+        self.assertIn("--token", self.enrollment(server.name)["command"])
+        self.act("Administrator", lambda: frappe.get_doc("User", server.user).add_roles("VPN Manager"))
+        self.assertIsNone(self.enrollment(server.name))
+        with self.assertRaises(frappe.ValidationError):
+            self.call(MANAGER, "VPN Server", server.name, "new_enrollment")
+
     def test_outdated_spoke_agents_are_flagged(self):
         atlas = self.server(SPOKE, key(2), label="atlas")
         self.report_hub()
