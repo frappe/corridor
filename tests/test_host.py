@@ -281,6 +281,7 @@ class UpdateTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Another update is running"):
                 self.host.converge(self.state, fetch, Mock())
         fetch.assert_not_called()
+        self.assertEqual(self.host.stage, "lock")
 
     def test_failed_apply_keeps_watermark_and_reports_failure(self):
         with self.assertRaises(OSError):

@@ -312,6 +312,7 @@ class Host:
         self.stage = "state"
         state.mkdir(mode=0o700, parents=True, exist_ok=True)
         with (state / "lock").open("a") as lock:
+            self.stage = "lock"
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
