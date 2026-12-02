@@ -174,6 +174,7 @@ class UpdateTests(unittest.TestCase):
             "ip saddr 100.100.64.3 ip daddr 100.100.64.2 udp dport { 22, 8000-8005 } accept",
             "ip saddr 100.100.64.2 ip daddr 100.100.64.3 ct state established tcp sport { 22, 8000-8005 } accept",
             "ip saddr 100.100.64.2 ip daddr 100.100.64.3 ct state established udp sport { 22, 8000-8005 } accept",
+            "ip saddr 100.100.64.2 ip daddr 100.100.64.3 ct state related ip protocol icmp accept",
         ):
             self.assertIn(line, script)
         self.assertNotIn(servers, script)

@@ -471,19 +471,21 @@ class Host:
                 rules.append(f"{link} ip daddr {services} accept")
         for rule in access["rules"]:
             match = f"{link} ip saddr {rule['source']} ip daddr {rule['destination']}"
-            reply = f"{link} ip saddr {rule['destination']} ip daddr {rule['source']} ct state established"
+            reply = f"{link} ip saddr {rule['destination']} ip daddr {rule['source']} ct state"
             if rule["ports"]:
                 ports = rule["ports"].replace(",", ", ")
                 rules += [
                     f"{match} tcp dport {{ {ports} }} accept",
                     f"{match} udp dport {{ {ports} }} accept",
                     f"{match} icmp type echo-request accept",
-                    f"{reply} tcp sport {{ {ports} }} accept",
-                    f"{reply} udp sport {{ {ports} }} accept",
-                    f"{reply} icmp type echo-reply accept",
+                    f"{reply} established tcp sport {{ {ports} }} accept",
+                    f"{reply} established udp sport {{ {ports} }} accept",
+                    f"{reply} established icmp type echo-reply accept",
+                    # ICMP errors, such as port unreachable, for the device's granted flows.
+                    f"{reply} related ip protocol icmp accept",
                 ]
             else:
-                rules += [f"{match} accept", f"{reply} accept"]
+                rules += [f"{match} accept", f"{reply} established,related accept"]
         rules.append(f"{link} counter drop")
         body = "".join(f"\t\t{rule}\n" for rule in rules)
         self.wireguard.execute(
