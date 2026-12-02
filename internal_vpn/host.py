@@ -455,27 +455,31 @@ class Host:
     def apply_access(self, access: dict):
         """Replace the hub's member-to-member rules in one nft transaction. Servers reach each other,
         devices reach servers (only granted ones when restricted), and nothing opens a device.
-        Only servers' replies pass as established; every packet from a device meets the rules, so a
-        removed grant also cuts its open connections."""
+        When restricted, each grant also has a rule for the server's replies, so removing the grant
+        cuts its open connections in both directions."""
         link = f'iifname "{self.wireguard.interface}" oifname "{self.wireguard.interface}"'
         rules = []
         if access["services"]:
             services = f"{{ {', '.join(access['services'])} }}"
-            rules.append(f"{link} ip saddr {services} ct state established,related accept")
             rules.append(f"{link} ip saddr {services} ip daddr {services} accept")
             if not access["restricted"]:
+                rules.append(f"{link} ip saddr {services} ct state established,related accept")
                 rules.append(f"{link} ip daddr {services} accept")
         for rule in access["rules"]:
             match = f"{link} ip saddr {rule['source']} ip daddr {rule['destination']}"
+            reply = f"{link} ip saddr {rule['destination']} ip daddr {rule['source']} ct state established"
             if rule["ports"]:
                 ports = rule["ports"].replace(",", ", ")
                 rules += [
                     f"{match} tcp dport {{ {ports} }} accept",
                     f"{match} udp dport {{ {ports} }} accept",
                     f"{match} icmp type echo-request accept",
+                    f"{reply} tcp sport {{ {ports} }} accept",
+                    f"{reply} udp sport {{ {ports} }} accept",
+                    f"{reply} icmp type echo-reply accept",
                 ]
             else:
-                rules.append(f"{match} accept")
+                rules += [f"{match} accept", f"{reply} accept"]
         rules.append(f"{link} counter drop")
         body = "".join(f"\t\t{rule}\n" for rule in rules)
         self.wireguard.execute(

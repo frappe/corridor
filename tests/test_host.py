@@ -152,8 +152,8 @@ class UpdateTests(unittest.TestCase):
     def test_hub_replaces_access_rules_atomically(self):
         link = 'iifname "ivpn0" oifname "ivpn0"'
         servers = f"{link} ip daddr {{ 100.100.64.2 }} accept"
+        replies = f"{link} ip saddr {{ 100.100.64.2 }} ct state established,related accept"
         common = (
-            f"{link} ip saddr {{ 100.100.64.2 }} ct state established,related accept",
             f"{link} ip saddr {{ 100.100.64.2 }} ip daddr {{ 100.100.64.2 }} accept",
             f"{link} counter drop",
         )
@@ -162,7 +162,7 @@ class UpdateTests(unittest.TestCase):
         self.assertTrue(
             script.startswith("table inet internal_vpn_access\ndelete table inet internal_vpn_access\n")
         )
-        for line in (*common, servers):
+        for line in (*common, servers, replies):
             self.assertIn(line, script)
         self.apply(snapshot=dict(SNAPSHOT, access=ACCESS))
         (script,) = self.nft
@@ -170,10 +170,12 @@ class UpdateTests(unittest.TestCase):
             *common,
             "ip saddr 100.100.64.3 ip daddr 100.100.64.2 tcp dport { 22, 8000-8005 } accept",
             "ip saddr 100.100.64.3 ip daddr 100.100.64.2 udp dport { 22, 8000-8005 } accept",
+            "ip saddr 100.100.64.2 ip daddr 100.100.64.3 ct state established tcp sport { 22, 8000-8005 } accept",
+            "ip saddr 100.100.64.2 ip daddr 100.100.64.3 ct state established udp sport { 22, 8000-8005 } accept",
         ):
             self.assertIn(line, script)
         self.assertNotIn(servers, script)
-        self.assertNotIn(f"{link} ct state established,related accept", script)
+        self.assertNotIn("ct state established,related", script)
         spoke = Host(dict(CONFIG, topology="spoke", address="100.100.64.2", public_key=key(2)))
         hub = {"public_key": key(1), "address": "100.100.64.1", "endpoint": "192.0.2.1:51820"}
         self.apply(
