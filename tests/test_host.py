@@ -2,6 +2,7 @@ import base64
 import fcntl
 import io
 import json
+import sys
 import tempfile
 import unittest
 from copy import deepcopy
@@ -476,6 +477,26 @@ class SpokeTests(unittest.TestCase):
                 ("/usr/bin/systemctl", "enable", "--now", "internal-vpn-update.timer"),
             ],
         )
+
+    def test_enroll_reads_the_token_from_stdin(self):
+        argv = ["host.py", "enroll", "--url", "https://vpn.example", "--server", "server-7"]
+        for stdin, called in (("key:once\n", True), ("\n", False)):
+            with (
+                self.subTest(stdin=stdin),
+                patch("sys.argv", argv),
+                patch("sys.stdin", io.StringIO(stdin)),
+                patch("sys.stdout", io.StringIO()),
+                patch("os.geteuid", return_value=0),
+                patch.object(Spoke, "enroll", return_value={"enrolled": True}) as enroll,
+            ):
+                if called:
+                    main()
+                    enroll.assert_called_once_with("https://vpn.example", "server-7", "key:once", None)
+                else:
+                    with self.assertRaises(SystemExit):
+                        main()
+                    enroll.assert_not_called()
+                    self.assertIn('"stage": "token"', sys.stdout.getvalue())
 
     def test_enroll_refuses_an_enrolled_host_before_calling_the_app(self):
         self.paths["config"].mkdir()

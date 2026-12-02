@@ -88,9 +88,12 @@ class VPNServer(VPNMember):
         agent = get_url("/api/method/run_doc_method?") + urlencode(
             {"dt": self.doctype, "dn": self.name, "method": "agent"}
         )
+        # The token goes through stdin, so it stays out of process lists and sudo's log.
         command = (
-            f'curl -fsS -H "Authorization: token {token}" "{agent}" -o /tmp/ivpn-host.py && '
-            f"sudo python3 /tmp/ivpn-host.py enroll --url {get_url()} --server {self.name} --token {token}"
+            f"printf 'Authorization: token %s\\n' '{token}' | "
+            f'curl -fsS --connect-timeout 10 --max-time 60 -H @- "{agent}" -o /tmp/ivpn-host.py && '
+            f"printf '%s\\n' '{token}' | "
+            f"sudo python3 /tmp/ivpn-host.py enroll --url {get_url()} --server {self.name}"
         )
         self.set_onload("enrollment", {"expired": expired, "expires": self.enroll_before, "command": command})
 

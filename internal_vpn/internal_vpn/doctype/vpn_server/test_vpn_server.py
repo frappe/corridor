@@ -48,7 +48,7 @@ class TestVPNServer(VPNTestCase):
             with self.subTest(user=user), self.assertRaises(frappe.ValidationError):
                 self.server(user, None)
         server = self.new_server()
-        self.assertIn("--token", self.enrollment(server.name)["command"])
+        self.assertIn("enroll --url", self.enrollment(server.name)["command"])
         self.act("Administrator", lambda: frappe.get_doc("User", server.user).add_roles("VPN Manager"))
         self.assertIsNone(self.enrollment(server.name))
         with self.assertRaises(frappe.ValidationError):
@@ -125,6 +125,9 @@ class TestVPNServer(VPNTestCase):
         self.assertIn(f"--server {server.name}", enrollment["command"])
         old_secret = frappe.get_doc("User", host).get_password("api_secret")
         self.assertIn(old_secret, enrollment["command"])
+        sudo = enrollment["command"].split("| sudo ")[1]
+        self.assertNotIn(old_secret, sudo)
+        self.assertNotIn("--token", enrollment["command"])
 
         revision = self.revision()
         result = self.call(host, "VPN Server", server.name, "enroll", public_key=key(7))

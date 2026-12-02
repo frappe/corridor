@@ -8,6 +8,7 @@ import os
 import re
 import ssl
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
@@ -597,7 +598,6 @@ def main():
     enroll = commands.add_parser("enroll", help="join the network as a spoke")
     enroll.add_argument("--url", required=True)
     enroll.add_argument("--server", required=True)
-    enroll.add_argument("--token", required=True)
     enroll.add_argument("--ca-file")
     args = parser.parse_args()
 
@@ -607,7 +607,11 @@ def main():
             raise ValueError("Expected root")
         if args.command == "enroll":
             worker = Spoke()
-            result = worker.enroll(args.url, args.server, args.token, args.ca_file)
+            worker.stage = "token"
+            token = sys.stdin.readline().strip()
+            if not token:
+                raise ValueError("Pipe the enrollment token on stdin")
+            result = worker.enroll(args.url, args.server, token, args.ca_file)
         else:
             metadata = args.config.stat()
             if metadata.st_uid != 0 or metadata.st_mode & 0o077:
