@@ -1,10 +1,11 @@
 import logging
 import os
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
-from threading import Barrier
+from threading import Barrier, Event
 from unittest.mock import patch
 from urllib.parse import urlencode
 
@@ -324,36 +325,53 @@ class MembershipTests(unittest.TestCase):
     def test_polling_and_revocation_leave_consistent_snapshots(self):
         service = self.server(SPOKE, key(2))
         device = self.device()
-        barrier = Barrier(3)
+        stop = Event()
+        polls = {HUB: [], SPOKE: []}
 
         def poll(actor, name):
             frappe.init(SITE, sites_path=SITES)
             frappe.connect()
-            snapshots = []
             try:
-                barrier.wait(timeout=10)
-                for _ in range(8):
+                while not stop.is_set():
                     # A conflicting change makes a poll fail; the host retries on its next run.
                     try:
-                        snapshots.append(self.call(actor, "VPN Server", name, "get_configuration"))
+                        polls[actor].append(self.call(actor, "VPN Server", name, "get_configuration"))
                     except frappe.QueryDeadlockError:
                         pass
-                return snapshots
             finally:
                 frappe.destroy()
 
+        def wait_for(condition):
+            deadline = time.monotonic() + 30
+            while not condition():
+                self.assertLess(time.monotonic(), deadline, "Polls did not reach both sides of the change")
+                time.sleep(0.05)
+
+        def peers(snapshot):
+            return [peer["address"] for peer in snapshot["peers"]]
+
         with ThreadPoolExecutor(max_workers=2) as pool:
-            hub_reads = pool.submit(poll, HUB, self.hub.name)
-            spoke_reads = pool.submit(poll, SPOKE, service.name)
-            barrier.wait(timeout=10)
-            self.retry(lambda: self.update("VPN Device", device.name, enabled=0))
-            revision = self.revision()
-            for snapshot in hub_reads.result(timeout=20):
-                if snapshot["revision"] >= revision:
-                    self.assertNotIn(device.address, [p["address"] for p in snapshot["peers"]])
-            for snapshot in spoke_reads.result(timeout=20):
-                self.assertEqual(len(snapshot["peers"]), 1)
-        self.assertNotIn(device.address, [p["address"] for p in self.hub_configuration()["peers"]])
+            running = [pool.submit(poll, HUB, self.hub.name), pool.submit(poll, SPOKE, service.name)]
+            try:
+                wait_for(lambda: polls[HUB] and polls[SPOKE])
+                self.retry(lambda: self.update("VPN Device", device.name, enabled=0))
+                revision = self.revision()
+                spoke_polls = len(polls[SPOKE])
+                wait_for(
+                    lambda: (
+                        any(s["revision"] >= revision for s in polls[HUB]) and len(polls[SPOKE]) > spoke_polls
+                    )
+                )
+            finally:
+                stop.set()
+                for future in running:
+                    future.result(timeout=20)
+        before = [snapshot for snapshot in polls[HUB] if snapshot["revision"] < revision]
+        after = [snapshot for snapshot in polls[HUB] if snapshot["revision"] >= revision]
+        self.assertTrue(before and after)
+        self.assertTrue(all(device.address in peers(snapshot) for snapshot in before))
+        self.assertTrue(all(device.address not in peers(snapshot) for snapshot in after))
+        self.assertTrue(all(len(snapshot["peers"]) == 1 for snapshot in polls[SPOKE]))
 
     def test_host_tokens_reach_only_their_own_server_over_http(self):
         import internal_vpn.host
