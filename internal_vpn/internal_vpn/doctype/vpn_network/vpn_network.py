@@ -251,7 +251,9 @@ class VPNNetwork(Document):
             .join(user)
             .on(user.name == owner)
             .select(member.star)
-            .where((member.enabled == 1) & (user.enabled == 1) & owner.isin(owners_with_role))
+            # Frappe gives Administrator every role without Has Role rows.
+            .where((member.enabled == 1) & (user.enabled == 1))
+            .where(owner.isin(owners_with_role) | (owner == "Administrator"))
             .where(member.public_key.isnotnull())
             .for_update()
         )

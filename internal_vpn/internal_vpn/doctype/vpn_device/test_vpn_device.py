@@ -36,6 +36,10 @@ class TestVPNDevice(VPNTestCase):
         self.update("VPN Device", device.name, actor=ENGINEER, public_key=key(5))
         self.assertEqual(frappe.db.get_value("VPN Device", device.name, "public_key"), key(5))
 
+    def test_administrator_devices_join_the_network(self):
+        device = self.device(actor="Administrator")
+        self.assertIn(device.address, self.peers())
+
     def test_keys_are_unique_across_servers_and_devices(self):
         device = self.device()
         revision = self.revision()
