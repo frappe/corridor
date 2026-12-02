@@ -46,19 +46,6 @@ class VPNTestCase(IntegrationTestCase):
         cls.wakeup = wakeup.start()
         cls.addClassCleanup(wakeup.stop)
         frappe.flags.mute_emails = True
-        frappe.set_user("Administrator")
-        for email, role in ROLES.items():
-            if not frappe.db.exists("User", email):
-                frappe.get_doc(
-                    {
-                        "doctype": "User",
-                        "email": email,
-                        "first_name": email.split("@")[0],
-                        "send_welcome_email": 0,
-                        "roles": [{"role": role}],
-                    }
-                ).insert()
-        frappe.db.commit()  # keep shared users past per-test rollback  # nosemgrep
 
     def setUp(self):
         super().setUp()
@@ -82,10 +69,15 @@ class VPNTestCase(IntegrationTestCase):
                 "onboarding_minutes": 30,
             },
         )
-        for email in (ENGINEER, OTHER, HUB, SPOKE):
-            user = frappe.get_doc("User", email)
+        for email, role in ROLES.items():
+            if frappe.db.exists("User", email):
+                user = frappe.get_doc("User", email)
+            else:
+                user = frappe.new_doc(
+                    "User", email=email, first_name=email.split("@")[0], send_welcome_email=0
+                )
             user.enabled = 1
-            user.set("roles", [{"role": ROLES[email]}])
+            user.set("roles", [{"role": role}])
             user.save()
         self.save_network(subnet="100.100.64.0/24")
         self.hub = self.server(HUB, key(1))
