@@ -36,7 +36,8 @@
       "fieldtype": "Link",
       "options": "User",
       "set_only_once": 1,
-      "description": "Created for you when empty: a dedicated user with only the VPN Host role. Its API key authenticates the host agent."
+      "description": "Created for you when empty: a dedicated user with only the VPN Host role. Its API key authenticates the host agent.",
+      "unique": 1
     },
     {
       "fieldname": "public_key",

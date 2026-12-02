@@ -48,3 +48,7 @@ class VPNAccess(Document):
         network = VPNNetwork.load_locked()
         if network.access_control:
             network.advance_revision()
+
+
+def on_doctype_update():
+    frappe.db.add_unique("VPN Access", ["server", "user"])

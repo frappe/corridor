@@ -71,8 +71,6 @@ class VPNServer(VPNMember):
             frappe.throw(_("The host user must be enabled and have the VPN Host role"))
         if not self.has_dedicated_user:
             frappe.throw(_("The host user must have only the VPN Host role"))
-        if frappe.db.exists(self.doctype, {"user": self.user}):
-            frappe.throw(_("Use one dedicated host user per server"))
 
     def after_insert(self):
         add_docshare(

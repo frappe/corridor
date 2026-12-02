@@ -1,3 +1,5 @@
+import frappe
+
 from internal_vpn.internal_vpn.doctype.vpn_network.vpn_network import VPNMember
 
 
@@ -24,3 +26,7 @@ class VPNDevice(VPNMember):
         if network.hub:
             self.set_onload("configuration", network.get_configuration(self))
 
+
+def on_doctype_update():
+    """VPN-Only Desk looks up each engineer's first device on every request."""
+    frappe.db.add_index("VPN Device", ["owner", "creation"])
