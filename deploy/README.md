@@ -67,7 +67,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now internal-vpn-firewall.service
 ```
 
-The firewall loads before `ivpn0`, and `ivpn0` does not start if it fails. It blocks hub services from members and starts closed: members reach nothing new until the hub job's first run sets current rules. Loading it again resets it.
+The firewall loads before `ivpn0`, and `ivpn0` does not start if it fails. It blocks hub services from members and starts closed: members reach nothing new until the hub job's first run sets current rules. Restarting it resets it and also restarts `ivpn0`; the hub job restores the peers within a minute.
 
 ## Bring up
 
