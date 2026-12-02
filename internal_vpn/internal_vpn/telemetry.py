@@ -5,6 +5,8 @@ import frappe
 import tomllib
 from frappe import _
 from frappe.integrations.utils import make_post_request
+from frappe.query_builder import DocType
+from frappe.query_builder.functions import Count, Max, Sum
 from frappe.utils import cint, get_bench_path
 
 from internal_vpn.host import WireGuard
@@ -89,9 +91,9 @@ class Telemetry:
     def add_statuses(self):
         """Servers by status, with zeros, and whether the hub applied the current revision."""
         counts = dict.fromkeys(frappe.get_meta("VPN Server").get_field("status").options.split("\n"), 0)
-        for status in frappe.get_all("VPN Server", pluck="status"):
-            if status in counts:
-                counts[status] += 1
+        server = DocType("VPN Server")
+        query = frappe.qb.from_(server).select(server.status, Count("*")).groupby(server.status)
+        counts.update({status: count for status, count in query.run() if status in counts})
         for status, count in counts.items():
             self.add("internal_vpn_servers", count, status=frappe.scrub(status))
         hub = frappe.db.get_value(
@@ -102,15 +104,16 @@ class Telemetry:
 
     def add_hub_pings(self):
         """From the spokes' reports: how many got no answer from the hub, and the slowest answer."""
-        spokes = frappe.get_all(
-            "VPN Server",
-            filters={"enabled": 1, "name": ("!=", self.network.hub)},
-            fields=["hub_rtt_ms", "hub_unreachable"],
+        server = DocType("VPN Server")
+        ((unreachable, slowest),) = (
+            frappe.qb.from_(server)
+            .select(Sum(server.hub_unreachable), Max(server.hub_rtt_ms))
+            .where((server.enabled == 1) & (server.name != self.network.hub))
+            .run()
         )
-        self.add("internal_vpn_servers_hub_unreachable", sum(spoke.hub_unreachable for spoke in spokes))
-        answers = [spoke.hub_rtt_ms for spoke in spokes if spoke.hub_rtt_ms]
-        if answers:
-            self.add("internal_vpn_hub_rtt_max_seconds", max(answers) / 1000)
+        self.add("internal_vpn_servers_hub_unreachable", cint(unreachable))
+        if slowest:
+            self.add("internal_vpn_hub_rtt_max_seconds", slowest / 1000)
 
 
 def send_telemetry():
