@@ -1,4 +1,4 @@
-from internal_vpn.internal_vpn.doctype.vpn_network.vpn_network import VPNMember, VPNNetwork
+from internal_vpn.internal_vpn.doctype.vpn_network.vpn_network import VPNMember
 
 
 class VPNDevice(VPNMember):
@@ -20,6 +20,7 @@ class VPNDevice(VPNMember):
     # end: auto-generated types
 
     def onload(self):
-        network = VPNNetwork.load_locked()
+        network = self.load_locked()
         if network.hub:
             self.set_onload("configuration", network.get_configuration(self))
+
