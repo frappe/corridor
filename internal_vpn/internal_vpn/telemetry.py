@@ -37,6 +37,13 @@ class Telemetry:
             frappe.throw(_("No Datum endpoint and token for {0} telemetry").format(_(self.network.telemetry)))
         return endpoint.rstrip("/"), token
 
+    @classmethod
+    def send_from_hub(cls):
+        """Only the hub's site, with Datum Telemetry chosen, sends."""
+        network = frappe.get_doc("VPN Network")
+        if frappe.conf.get("internal_vpn_interface") and network.hub and network.telemetry:
+            cls(network).send()
+
     def send(self):
         endpoint, token = self.credential()
         make_post_request(
@@ -47,7 +54,7 @@ class Telemetry:
         )
 
     def samples(self) -> list[dict]:
-        """Counts only, as Beacon's contract asks: no series per server or device."""
+        """Counts only: no series per server or device."""
         interface = frappe.conf.get("internal_vpn_interface")
         self.add_peers(WireGuard(interface, sudo=True).handshakes())
         self.add_traffic(interface)
@@ -107,7 +114,5 @@ class Telemetry:
 
 
 def send_telemetry():
-    """Scheduled. Only the hub's site, with Datum Telemetry chosen, sends."""
-    network = frappe.get_doc("VPN Network")
-    if frappe.conf.get("internal_vpn_interface") and network.hub and network.telemetry:
-        Telemetry(network).send()
+    """Scheduled."""
+    Telemetry.send_from_hub()

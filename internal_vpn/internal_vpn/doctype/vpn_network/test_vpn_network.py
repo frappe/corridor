@@ -410,7 +410,7 @@ class TestVPNNetwork(VPNTestCase):
         network = VPNNetwork.load_locked()
         full = network.build_configuration(service, *network.get_membership())
         with patch.object(VPNNetwork, "query_members", wraps=VPNNetwork.query_members) as query:
-            hub, members = network.get_membership(service)
+            hub, members = network.get_membership(service.name)
         self.assertEqual(set(members), {self.hub.name, service.name})
         self.assertTrue(all(call.args[2] == [self.hub.name, service.name] for call in query.call_args_list))
         self.assertEqual(network.build_configuration(service, hub, members), full)

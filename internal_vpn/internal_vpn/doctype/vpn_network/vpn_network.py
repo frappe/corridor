@@ -75,6 +75,13 @@ class VPNNetwork(Document):
     def load_locked() -> "VPNNetwork":
         return frappe.get_doc("VPN Network", "VPN Network", for_update=True)
 
+    @staticmethod
+    def parse_or_throw(parser, value):
+        try:
+            return parser(value)
+        except (TypeError, ValueError) as error:
+            frappe.throw(str(error))
+
     def validate(self):
         # System fields come from the locked row: members bump the revision without touching `modified`.
         locked = frappe.db.get_singles_dict(self.doctype, for_update=True, cast=True)
@@ -82,13 +89,14 @@ class VPNNetwork(Document):
         for field in SYSTEM_FIELDS:
             self.set(field, locked.get(field))
         if self.subnet:
-            self.subnet = str(parse_or_throw(WireGuard.parse_subnet, self.subnet))
+            self.subnet = str(self.parse_or_throw(WireGuard.parse_subnet, self.subnet))
         if self.subnet != before.subnet and any(
-            frappe.db.get_value(doctype, {}, for_update=True) for doctype in MEMBER_ROLES
+            frappe.qb.get_query(doctype, fields=["name"], limit=1, for_update=True).run()
+            for doctype in MEMBER_ROLES
         ):
             frappe.throw(_("Change the subnet before adding servers or devices"))
         if self.hub_endpoint:
-            self.hub_endpoint = parse_or_throw(WireGuard.parse_endpoint, self.hub_endpoint)
+            self.hub_endpoint = self.parse_or_throw(WireGuard.parse_endpoint, self.hub_endpoint)
         self.validate_hub(before.hub)
         if self.telemetry and self.telemetry != before.telemetry:
             Telemetry(self).credential()
@@ -129,7 +137,7 @@ class VPNNetwork(Document):
         VPN Server Health notification."""
         if not self.hub:
             return
-        hub, members = self.get_membership(frappe._dict(name=name) if name else None)
+        hub, members = self.get_membership(name)
         deadline = add_to_date(now_datetime(), minutes=-(cint(self.stale_minutes) or 5))
         filters = {"name": name} if name else None
         servers = frappe.qb.get_query(
@@ -178,7 +186,7 @@ class VPNNetwork(Document):
         enabled = frappe.db.get_value("User", user, "enabled")
         return bool(enabled) and MEMBER_ROLES[doctype] in frappe.get_roles(user)
 
-    def needs_vpn(self, user: str) -> bool:
+    def is_vpn_required(self, user: str) -> bool:
         """Whether VPN-Only Desk limits this user. Engineers are exempt until their first device is
         older than the onboarding window."""
         if not self.vpn_only_desk or frappe.get_cached_value("User", user, "user_type") != "System User":
@@ -193,7 +201,8 @@ class VPNNetwork(Document):
             now_datetime(), minutes=-cint(self.onboarding_minutes)
         )
 
-    def request_over_vpn(self) -> bool:
+    @property
+    def is_request_over_vpn(self) -> bool:
         """Only nginx sets X-Real-IP: Pilot from the address it verified, the VPN entrance from the
         WireGuard peer. A missing or foreign address is not the VPN."""
         address = frappe.get_request_header("X-Real-IP")
@@ -202,8 +211,7 @@ class VPNNetwork(Document):
         except (TypeError, ValueError):
             return False
 
-    @property
-    def desk_url(self) -> str | None:
+    def get_desk_url(self) -> str | None:
         address = frappe.db.get_value("VPN Server", self.hub, "address") if self.hub else None
         return f"http://{address}" if address else None
 
@@ -225,9 +233,9 @@ class VPNNetwork(Document):
             frappe.throw(_("Subnet exhausted"))
         return address
 
-    def get_membership(self, member=None) -> tuple[dict, dict[str, dict]]:
-        """Enabled members with enabled, eligible owners. With `member`, only it and the hub."""
-        names = [self.hub, member.name] if member and member.name != self.hub else None
+    def get_membership(self, name: str | None = None) -> tuple[dict, dict[str, dict]]:
+        """Enabled members with enabled, eligible owners. With `name`, only that member and the hub."""
+        names = [self.hub, name] if name and name != self.hub else None
         members = {}
         for doctype, role in MEMBER_ROLES.items():
             for row in self.query_members(doctype, role, names):
@@ -271,7 +279,7 @@ class VPNNetwork(Document):
         )
 
     def get_configuration(self, member) -> dict:
-        snapshot = self.build_configuration(member, *self.get_membership(member))
+        snapshot = self.build_configuration(member, *self.get_membership(member.name))
         if member.name == self.hub:
             self.issue_hub_digest(snapshot)
         return snapshot
@@ -395,8 +403,8 @@ class VPNNetwork(Document):
             self.check_guest()
         elif (
             self.get_request_path() not in REALTIME_PATHS
-            and self.needs_vpn(user)
-            and not self.request_over_vpn()
+            and self.is_vpn_required(user)
+            and not self.is_request_over_vpn
         ):
             raise frappe.PermissionError(_("Use the VPN to reach this site"))
 
@@ -422,6 +430,23 @@ class VPNNetwork(Document):
             abort(redirect("/login?" + urlencode({"redirect-to": request.full_path.rstrip("?")})))
         raise frappe.PermissionError
 
+    def login_via_key(self, key: str):
+        """Send VPN-only staff to the hub's VPN address before the one-time key is used, so their
+        session starts there."""
+        from frappe.www.login import login_via_key
+
+        user = frappe.cache.get_value(f"one_time_login_key:{key}")
+        desk_url = (
+            user and self.is_vpn_required(user) and not self.is_request_over_vpn and self.get_desk_url()
+        )
+        if desk_url:
+            frappe.local.response["type"] = "redirect"
+            frappe.local.response["location"] = (
+                f"{desk_url}/api/method/frappe.www.login.login_via_key?{urlencode({'key': key})}"
+            )
+            return
+        login_via_key(key)
+
 
 class VPNMember(Document):
     """A VPN Server or VPN Device. It holds one address until deleted; membership changes advance
@@ -442,7 +467,9 @@ class VPNMember(Document):
                 self.set(field, before.get(field))
         # A server has no key until it enrolls; devices require one in their DocType.
         self.public_key = (
-            parse_or_throw(WireGuard.validate_public_key, self.public_key) if self.public_key else None
+            VPNNetwork.parse_or_throw(WireGuard.validate_public_key, self.public_key)
+            if self.public_key
+            else None
         )
         if self.public_key and any(
             frappe.db.get_value(
@@ -476,13 +503,6 @@ class VPNMember(Document):
         return network
 
 
-def parse_or_throw(parser, value):
-    try:
-        return parser(value)
-    except (TypeError, ValueError) as error:
-        frappe.throw(str(error))
-
-
 def has_desk_access() -> bool:
     return bool(frappe.has_permission("VPN Device", "read") or frappe.has_permission("VPN Network", "read"))
 
@@ -499,19 +519,8 @@ def check_request():
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])  # nosemgrep
 def login_via_key(key: str):
-    """Overrides Frappe's sign-in link, which must stay open to guests. Sends VPN-only staff to the
-    hub's VPN address before the one-time key is used, so their session starts there."""
-    from frappe.www.login import login_via_key as frappe_login_via_key
-
-    network = frappe.get_cached_doc("VPN Network")
-    user = frappe.cache.get_value(f"one_time_login_key:{key}")
-    if user and network.needs_vpn(user) and not network.request_over_vpn() and network.desk_url:
-        frappe.local.response["type"] = "redirect"
-        frappe.local.response["location"] = (
-            f"{network.desk_url}/api/method/frappe.www.login.login_via_key?{urlencode({'key': key})}"
-        )
-        return
-    frappe_login_via_key(key)
+    """Overrides Frappe's sign-in link, which must stay open to guests."""
+    frappe.get_cached_doc("VPN Network").login_via_key(key)
 
 
 def refresh_statuses():
