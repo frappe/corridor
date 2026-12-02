@@ -311,7 +311,10 @@ class Host:
         self.stage = "state"
         state.mkdir(mode=0o700, parents=True, exist_ok=True)
         with (state / "lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise ValueError("Another update is running") from None
             self.stage = "fetch"
             snapshot = fetch()
             self.stage = "validation"

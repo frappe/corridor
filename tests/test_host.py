@@ -1,4 +1,5 @@
 import base64
+import fcntl
 import io
 import json
 import tempfile
@@ -6,7 +7,7 @@ import unittest
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import internal_vpn.host as agent
 from internal_vpn.host import NFT, PEERS_PER_SET, WG, ControlPlane, Host, NoRedirect, Spoke, WireGuard, main
@@ -270,6 +271,14 @@ class UpdateTests(unittest.TestCase):
                 self.host.update(self.state)
             finally:
                 self.reported, self.applied = reported, applied
+
+    def test_a_second_update_stops_while_one_runs(self):
+        fetch = Mock()
+        with (self.state / "lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with self.assertRaisesRegex(ValueError, "Another update is running"):
+                self.host.converge(self.state, fetch, Mock())
+        fetch.assert_not_called()
 
     def test_failed_apply_keeps_watermark_and_reports_failure(self):
         with self.assertRaises(OSError):
