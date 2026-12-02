@@ -57,7 +57,7 @@
       "fieldname": "vpn_only_desk",
       "label": "VPN-Only Desk",
       "fieldtype": "Check",
-      "description": "Staff use this site only over the VPN, at the hub's VPN address. Host users and an engineer's first device are exempt. Turn on only after Desk opens over the VPN."
+      "description": "Staff reach this site only at the hub's VPN address. See VPN-only Desk in the host guide."
     },
     {
       "fieldname": "onboarding_minutes",
@@ -74,14 +74,14 @@
       "fieldtype": "Select",
       "options": "Log\nDeny",
       "default": "Log",
-      "description": "Requests from visitors who are not signed in, other than sign-in and the uptime ping. Log: write them to the internal_vpn.guest log. Deny: also refuse them, and send page visits to sign-in. Choose Deny once the log shows nothing that should work."
+      "description": "Requests from visitors who are not signed in, outside sign-in. See Guest requests in the host guide."
     },
     {
       "fieldname": "telemetry",
       "label": "Datum Telemetry",
       "fieldtype": "Select",
       "options": "\nPilot\nSite Config",
-      "description": "Off when empty. The hub sends VPN health to Datum every 5 minutes. Pilot: with this server's Pilot credential. Site Config: with internal_vpn_datum_endpoint and internal_vpn_datum_token."
+      "description": "Sends VPN health to Datum every 5 minutes. Off when empty. See Telemetry in the host guide."
     },
     {
       "fieldname": "revision",

@@ -32,7 +32,14 @@ sudo visudo -cf /etc/sudoers.d/internal-vpn
 bench --site <site> set-config internal_vpn_interface ivpn0
 ```
 
-Replace `frappe` with the bench user, in both places. The sudoers rule lets that user read and set `ivpn0` peers and load nftables rules, and nothing else. `nft -f -` accepts any ruleset, which Pilot's trust model already allows the bench user. The rule needs classic sudo: sudo-rs (Ubuntu 26.04) rejects its wildcard. Keep the bench unsandboxed (`[production] sandbox` off), or it cannot use sudo. Keep the bench's scheduler and a worker for the `short` queue running. Keep `/var/lib/internal-vpn`: its revision watermark rejects stale data. Set `internal_vpn_state_dir` to use another folder.
+Replace `frappe` with the bench user, in both places. Then keep these true on the hub:
+
+- The bench's scheduler and a worker for the `short` queue run.
+- The bench is not sandboxed (`[production] sandbox` off). A sandboxed bench cannot use sudo.
+- The host has classic sudo. sudo-rs (Ubuntu 26.04) rejects the rule's wildcard.
+- `/var/lib/internal-vpn` stays. Its revision watermark rejects stale data. Set `internal_vpn_state_dir` to use another folder.
+
+The sudoers rule lets the bench user read and set `ivpn0` peers and load nftables rules, and nothing else. `nft -f -` accepts any ruleset, which Pilot's trust model already allows that user.
 
 ## Install on spokes
 
