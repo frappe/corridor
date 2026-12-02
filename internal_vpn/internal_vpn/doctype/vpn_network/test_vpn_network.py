@@ -364,10 +364,22 @@ class TestVPNNetwork(VPNTestCase):
         self.report_hub()
         revision = self.revision()
         self.update("VPN Device", device.name, address="100.100.64.99")
-        self.update("VPN Server", self.hub.name, reported_revision=999, apply_success=0)
+        self.update(
+            "VPN Server",
+            self.hub.name,
+            reported_revision=999,
+            apply_success=0,
+            hub_rtt_ms=99,
+            hub_unreachable=1,
+        )
         self.save_network(revision=999, hub_digest="forged")
         self.assertEqual(frappe.db.get_value("VPN Device", device.name, "address"), device.address)
-        self.assertEqual(frappe.db.get_value("VPN Server", self.hub.name, "reported_revision"), revision)
+        self.assertEqual(
+            frappe.db.get_value(
+                "VPN Server", self.hub.name, ["reported_revision", "hub_rtt_ms", "hub_unreachable"]
+            ),
+            (revision, 0, 0),
+        )
         self.assertEqual(self.revision(), revision)
         self.assertEqual(self.hub_status(), "Current")
 

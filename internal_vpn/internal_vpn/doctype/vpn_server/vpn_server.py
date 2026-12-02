@@ -53,6 +53,8 @@ class VPNServer(VPNMember):
         "reported_digest",
         "agent_outdated",
         "enroll_before",
+        "hub_rtt_ms",
+        "hub_unreachable",
     )
 
     def before_insert(self):
