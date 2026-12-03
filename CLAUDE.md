@@ -1,6 +1,6 @@
 # Internal VPN guide
 
-Read [README.md](README.md) first. Adapted from the Pilot and Atlas guides.
+Read [README.md](README.md) first.
 
 ## Code
 

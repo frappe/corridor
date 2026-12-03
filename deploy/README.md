@@ -134,15 +134,6 @@ network.save()
 frappe.db.commit()
 ```
 
-## Optional settings
-
-All are off by default.
-
-| Setting | Turn on |
-| --- | --- |
-| Backups | Schedule site backups. Keep each host's `/var/lib/internal-vpn` |
-| Datum telemetry | VPN Network > **Datum Telemetry**. See [Telemetry](#telemetry) |
-
 ## Telemetry
 
 With **Datum Telemetry** set, the hub sends counts to the region's Datum every 5 minutes. Datum writes them to the region's ClickHouse, which Insights reads.
@@ -175,6 +166,8 @@ Alerts go to Raven from Insights:
 An Insights alert sends on each run while its condition holds, and sends nothing on recovery.
 
 ## Database recovery
+
+Schedule site backups, and keep each host's `/var/lib/internal-vpn`.
 
 1. Stop the updater timer on every spoke. On the hub, run `bench --site <site> set-config internal_vpn_interface ""`. Pause changes. Keep VPN traffic isolated: the backup may miss revocations.
 2. Note the highest revision in any host's `/var/lib/internal-vpn/revision.json`. Keep hosts without one isolated until reprovisioned.

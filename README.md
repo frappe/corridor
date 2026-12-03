@@ -29,7 +29,7 @@ Engineer devices --WireGuard--> Hub --WireGuard--> Servers (Central, Atlas, Carg
 
 ## Roles
 
-In Desk, **Internal VPN** opens the device list. Servers and devices use the standard forms: create, edit the key or **Enabled**, delete. The controllers allocate addresses, enforce the hub rules and advance the revision. Hosts call `get_configuration` and `report` on their VPN Server through `run_doc_method`.
+In Desk, **Internal VPN** opens the device list. Servers and devices use the standard forms. Hosts call `get_configuration` and `report` on their VPN Server through `run_doc_method`.
 
 | Role | Can |
 | --- | --- |
@@ -65,7 +65,3 @@ PYTHONPATH=.:tests python -m unittest discover -s tests
 ```
 
 The host agent tests need no site. The others need a throwaway site with this app and `internal_vpn_test_site: 1`; set `VPN_TEST_SITE` and an absolute `VPN_TEST_SITES_PATH`. Both kinds wipe VPN records.
-
-## Open work
-
-- Restrict internal endpoints of Central, Atlas and Cargo to the VPN, as [VPN-only Desk](deploy/README.md#vpn-only-desk) does for this site.

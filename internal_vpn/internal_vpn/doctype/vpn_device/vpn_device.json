@@ -17,8 +17,7 @@
       "label": "Device Name",
       "fieldtype": "Data",
       "reqd": 1,
-      "in_list_view": 1,
-      "description": "For example, work laptop"
+      "in_list_view": 1
     },
     {
       "fieldname": "public_key",

@@ -36,7 +36,7 @@
       "fieldtype": "Link",
       "options": "User",
       "set_only_once": 1,
-      "description": "Created for you when empty: a dedicated user with only the VPN Host role. Its API key authenticates the host agent.",
+      "description": "Leave empty to create a dedicated VPN Host user.",
       "unique": 1
     },
     {
@@ -66,7 +66,7 @@
       "label": "Enroll Before",
       "fieldtype": "Datetime",
       "read_only": 1,
-      "description": "The enrollment command works until then. New Enrollment opens a new window."
+      "description": "Use New Enrollment to reopen the window."
     },
     {
       "fieldname": "status",
@@ -98,7 +98,7 @@
       "label": "Hub Unreachable",
       "fieldtype": "Check",
       "read_only": 1,
-      "description": "The server's latest ping to the hub through the tunnel got no answer, though its WireGuard handshake may still work."
+      "description": "The latest ping to the hub through the tunnel got no answer."
     },
     {
       "fieldname": "report_section",
