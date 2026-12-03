@@ -560,12 +560,3 @@ class TestVPNNetwork(VPNTestCase):
             self.assertEqual(
                 [call.args[1]["subject"] for call in alerts.call_args_list], ["VPN server service is Failed"]
             )
-
-    def test_hub_snapshot_lists_servers_and_spokes_get_no_rules(self):
-        service = self.server(SPOKE, key(2))
-        self.device()
-        self.assertEqual(
-            self.hub_configuration()["access"],
-            {"restricted": False, "services": [service.address], "rules": []},
-        )
-        self.assertIsNone(self.call(SPOKE, "VPN Server", service.name, "get_configuration")["access"])

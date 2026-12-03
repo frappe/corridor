@@ -518,8 +518,6 @@ class SpokeTests(unittest.TestCase):
 
     def test_agent_download_must_be_python(self):
         response = io.BytesIO(b"<html>error</html>")
-        response.__enter__ = lambda *a: response
-        response.__exit__ = lambda *a: None
         control_plane = ControlPlane(CONFIG)
         with (
             patch.object(control_plane.opener, "open", return_value=response),

@@ -331,12 +331,7 @@ class MembershipTests(VPNRequests, unittest.TestCase):
         import internal_vpn.host
 
         other = self.new_server("cargo")
-        frappe.set_user("Administrator")
-        user = frappe.get_doc("User", HUB)
-        user.api_key = frappe.generate_hash(length=16)
-        user.api_secret = frappe.generate_hash(length=32)
-        headers = {"Authorization": f"token {user.api_key}:{user.api_secret}"}
-        user.save()
+        headers = self.api_headers(HUB)
         cargo = frappe.get_doc("User", other.user)
         foreign = {"Authorization": f"token {cargo.api_key}:{cargo.get_password('api_secret')}"}
         frappe.db.commit()  # HTTP requests use other connections  # nosemgrep

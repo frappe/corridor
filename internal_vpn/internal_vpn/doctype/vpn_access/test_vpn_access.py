@@ -23,6 +23,7 @@ class TestVPNAccess(VPNTestCase):
         self.assertEqual(self.revision(), revision)
         access = self.hub_configuration()["access"]
         self.assertEqual(access, {"restricted": False, "services": [atlas.address], "rules": []})
+        self.assertIsNone(self.call(SPOKE, "VPN Server", atlas.name, "get_configuration")["access"])
 
         self.save_network(access_control=1)
         self.assertEqual(self.revision(), revision + 1)
