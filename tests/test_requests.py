@@ -11,34 +11,30 @@ from urllib.parse import urlencode
 
 import frappe
 import frappe.app
-from frappe.handler import run_doc_method
 from frappe.utils import add_to_date, now_datetime
 from test_host import key
 from werkzeug.test import Client
-from werkzeug.wrappers import Request, Response
+from werkzeug.wrappers import Response
 
 from internal_vpn.host import WireGuard
+from internal_vpn.internal_vpn.doctype.vpn_network.test_vpn_network import (
+    ENGINEER,
+    HUB,
+    MANAGER,
+    MODULE,
+    OTHER,
+    ROLES,
+    SPOKE,
+    VPNRequests,
+)
 from internal_vpn.internal_vpn.doctype.vpn_network.vpn_network import VPNNetwork
 
 SITES = os.environ.get("VPN_TEST_SITES_PATH")
 SITE = os.environ.get("VPN_TEST_SITE")
-MODULE = "internal_vpn.internal_vpn.doctype.vpn_network.vpn_network"
-MANAGER = "vpn-manager@example.test"
-ENGINEER = "vpn-engineer@example.test"
-OTHER = "vpn-other@example.test"
-HUB = "vpn-hub@example.test"
-SPOKE = "vpn-spoke@example.test"
-ROLES = {
-    MANAGER: "VPN Manager",
-    ENGINEER: "VPN Engineer",
-    OTHER: "VPN Engineer",
-    HUB: "VPN Host",
-    SPOKE: "VPN Host",
-}
 
 
 @unittest.skipUnless(SITES and SITE, "Requires an isolated VPN test site")
-class MembershipTests(unittest.TestCase):
+class MembershipTests(VPNRequests, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         wakeup = patch.object(VPNNetwork, "enqueue_hub_apply")
@@ -116,45 +112,6 @@ class MembershipTests(unittest.TestCase):
         except Exception:
             frappe.db.rollback()
             raise
-
-    def save_network(self, actor=MANAGER, **values):
-        def save():
-            network = frappe.get_doc("VPN Network")
-            network.update(values)
-            network.save()
-            return network
-
-        return self.act(actor, save)
-
-    def server(self, user, public_key, label="service"):
-        doc = {"doctype": "VPN Server", "label": label, "user": user, "public_key": public_key}
-        return self.act(MANAGER, lambda: frappe.get_doc(doc).insert())
-
-    def device(self, public_key=None, actor=ENGINEER):
-        doc = {"doctype": "VPN Device", "label": "laptop", "public_key": public_key or key(3)}
-        return self.act(actor, lambda: frappe.get_doc(doc).insert())
-
-    def update(self, doctype, name, actor=MANAGER, **values):
-        def save():
-            doc = frappe.get_doc(doctype, name)
-            doc.update(values)
-            doc.save()
-            return doc
-
-        return self.act(actor, save)
-
-    def call(self, actor, doctype, name, method, http_method="POST", **args):
-        def run():
-            frappe.local.request = Request.from_values(method=http_method)
-            frappe.local.form_dict = frappe._dict()
-            frappe.local.response = frappe._dict(docs=[])
-            run_doc_method(method, dt=doctype, dn=name, args=args)
-            return frappe.response.message
-
-        return self.act(actor, run)
-
-    def hub_configuration(self, actor=HUB):
-        return self.call(actor, "VPN Server", self.hub.name, "get_configuration")
 
     @staticmethod
     def revision():
@@ -319,9 +276,6 @@ class MembershipTests(unittest.TestCase):
         self.assertEqual(self.guest("GET", "/api/method/frappe.realtime.get_user_info")[::2], (200, True))
         self.assertEqual(self.guest("GET", "/login")[::2], (200, False))
 
-    def new_server(self, label="atlas"):
-        return self.act(MANAGER, lambda: frappe.get_doc({"doctype": "VPN Server", "label": label}).insert())
-
     def test_polling_and_revocation_leave_consistent_snapshots(self):
         service = self.server(SPOKE, key(2))
         device = self.device()
@@ -442,19 +396,6 @@ class MembershipTests(unittest.TestCase):
             except frappe.QueryDeadlockError:
                 if attempt == attempts - 1:
                     raise
-
-    def report_hub(self):
-        snapshot = self.hub_configuration()
-        self.call(
-            HUB,
-            "VPN Server",
-            self.hub.name,
-            "report",
-            revision=snapshot["revision"],
-            success=True,
-            digest=WireGuard.digest(snapshot),
-            agent=WireGuard.agent_digest(),
-        )
 
     # Frappe records no Version history under its own test runner (`ignore_version = frappe.in_test`).
     def test_membership_edits_use_native_versions_but_reports_do_not(self):

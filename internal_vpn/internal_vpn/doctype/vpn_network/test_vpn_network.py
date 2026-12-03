@@ -35,7 +35,66 @@ def key(byte):
     return base64.b64encode(bytes([byte]) * 32).decode()
 
 
-class VPNTestCase(IntegrationTestCase):
+class VPNRequests:
+    """Requests as the test users. Each harness defines `act` and `revision`."""
+
+    def save_network(self, actor=MANAGER, **values):
+        def save():
+            network = frappe.get_doc("VPN Network")
+            network.update(values)
+            network.save()
+            return network
+
+        return self.act(actor, save)
+
+    def server(self, user, public_key, label="service"):
+        doc = {"doctype": "VPN Server", "label": label, "user": user, "public_key": public_key}
+        return self.act(MANAGER, lambda: frappe.get_doc(doc).insert())
+
+    def device(self, public_key=None, actor=ENGINEER):
+        doc = {"doctype": "VPN Device", "label": "laptop", "public_key": public_key or key(3)}
+        return self.act(actor, lambda: frappe.get_doc(doc).insert())
+
+    def update(self, doctype, name, actor=MANAGER, **values):
+        def save():
+            doc = frappe.get_doc(doctype, name)
+            doc.update(values)
+            doc.save()
+            return doc
+
+        return self.act(actor, save)
+
+    def call(self, actor, doctype, name, method, http_method="POST", **args):
+        def run():
+            frappe.local.request = Request.from_values(method=http_method)
+            frappe.local.form_dict = frappe._dict()
+            frappe.local.response = frappe._dict(docs=[])
+            run_doc_method(method, dt=doctype, dn=name, args=args)
+            return frappe.response.message
+
+        return self.act(actor, run)
+
+    def hub_configuration(self, actor=HUB):
+        return self.call(actor, "VPN Server", self.hub.name, "get_configuration")
+
+    def report_hub(self):
+        snapshot = self.hub_configuration()
+        self.call(
+            HUB,
+            "VPN Server",
+            self.hub.name,
+            "report",
+            revision=snapshot["revision"],
+            success=True,
+            digest=WireGuard.digest(snapshot),
+            agent=WireGuard.agent_digest(),
+        )
+
+    def new_server(self, label="atlas"):
+        return self.act(MANAGER, lambda: frappe.get_doc({"doctype": "VPN Server", "label": label}).insert())
+
+
+class VPNTestCase(VPNRequests, IntegrationTestCase):
     """A network with a hub, built inside each test and rolled back after it. Each simulated request
     runs in a savepoint, so a refused one leaves nothing behind."""
 
@@ -95,60 +154,8 @@ class VPNTestCase(IntegrationTestCase):
             frappe.db.rollback(save_point="vpn_request")
             raise
 
-    def save_network(self, actor=MANAGER, **values):
-        def save():
-            network = frappe.get_doc("VPN Network")
-            network.update(values)
-            network.save()
-            return network
-
-        return self.act(actor, save)
-
-    def server(self, user, public_key, label="service"):
-        doc = {"doctype": "VPN Server", "label": label, "user": user, "public_key": public_key}
-        return self.act(MANAGER, lambda: frappe.get_doc(doc).insert())
-
-    def device(self, public_key=None, actor=ENGINEER):
-        doc = {"doctype": "VPN Device", "label": "laptop", "public_key": public_key or key(3)}
-        return self.act(actor, lambda: frappe.get_doc(doc).insert())
-
-    def update(self, doctype, name, actor=MANAGER, **values):
-        def save():
-            doc = frappe.get_doc(doctype, name)
-            doc.update(values)
-            doc.save()
-            return doc
-
-        return self.act(actor, save)
-
     def delete(self, doctype, name, actor=MANAGER):
         self.act(actor, lambda: frappe.delete_doc(doctype, name))
-
-    def call(self, actor, doctype, name, method, http_method="POST", **args):
-        def run():
-            frappe.local.request = Request.from_values(method=http_method)
-            frappe.local.form_dict = frappe._dict()
-            frappe.local.response = frappe._dict(docs=[])
-            run_doc_method(method, dt=doctype, dn=name, args=args)
-            return frappe.response.message
-
-        return self.act(actor, run)
-
-    def hub_configuration(self, actor=HUB):
-        return self.call(actor, "VPN Server", self.hub.name, "get_configuration")
-
-    def report_hub(self):
-        snapshot = self.hub_configuration()
-        self.call(
-            HUB,
-            "VPN Server",
-            self.hub.name,
-            "report",
-            revision=snapshot["revision"],
-            success=True,
-            digest=WireGuard.digest(snapshot),
-            agent=WireGuard.agent_digest(),
-        )
 
     def hub_status(self):
         return frappe.db.get_value("VPN Server", self.hub.name, "status")
@@ -160,9 +167,6 @@ class VPNTestCase(IntegrationTestCase):
     def grant(self, server, user=ENGINEER, ports=""):
         doc = {"doctype": "VPN Access", "server": server, "user": user, "ports": ports}
         return self.act(MANAGER, lambda: frappe.get_doc(doc).insert())
-
-    def new_server(self, label="atlas"):
-        return self.act(MANAGER, lambda: frappe.get_doc({"doctype": "VPN Server", "label": label}).insert())
 
     def enrollment(self, name, actor=MANAGER):
         def load():
