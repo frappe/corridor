@@ -18,7 +18,6 @@ from internal_vpn.internal_vpn.telemetry import Telemetry
 
 MEMBER_ROLES = {"VPN Server": "VPN Host", "VPN Device": "VPN Engineer"}
 MEMBER_OWNERS = {"VPN Server": "user", "VPN Device": "owner"}
-SYSTEM_FIELDS = ("revision", "hub_digest")
 # What a guest may reach: Frappe's sign-in with each of its settings and what its page loads,
 # invitations, Pilot's uptime ping, and the Flow server's callback, which checks its own token.
 GUEST_PATHS = frozenset(
@@ -87,7 +86,7 @@ class VPNNetwork(Document):
         # System fields come from the locked row: members bump the revision without touching `modified`.
         locked = frappe.db.get_singles_dict(self.doctype, for_update=True, cast=True)
         before = self.get_doc_before_save() or frappe._dict()
-        for field in SYSTEM_FIELDS:
+        for field in ("revision", "hub_digest"):
             self.set(field, locked.get(field))
         if self.subnet:
             self.subnet = str(self.parse_or_throw(WireGuard.parse_subnet, self.subnet))
@@ -172,7 +171,7 @@ class VPNNetwork(Document):
             return "Stale"
         if self.is_current(server, hub, members):
             return "Current"
-        if server.reported_at and not server.apply_success:
+        if not server.apply_success:
             return "Failed"
         return "Pending"
 
@@ -486,7 +485,7 @@ class VPNMember(Document):
             frappe.throw(_("The hub must stay enabled"))
 
     def on_update(self):
-        if self.flags.in_insert or self.has_value_changed("enabled") or self.has_value_changed("public_key"):
+        if self.has_value_changed("enabled") or self.has_value_changed("public_key"):
             VPNNetwork.load_locked().advance_revision()
 
     def on_trash(self):

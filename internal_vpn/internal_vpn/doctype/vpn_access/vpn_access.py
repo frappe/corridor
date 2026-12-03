@@ -35,9 +35,7 @@ class VPNAccess(Document):
             frappe.throw(_("This engineer already has access to this server"), frappe.UniqueValidationError)
 
     def on_update(self):
-        if self.flags.in_insert or any(
-            self.has_value_changed(field) for field in ("server", "user", "ports")
-        ):
+        if any(self.has_value_changed(field) for field in ("server", "user", "ports")):
             self.advance_revision()
 
     def on_trash(self):

@@ -141,8 +141,7 @@ class VPNServer(VPNMember):
         if not self.enroll_before or now_datetime() > get_datetime(self.enroll_before):
             frappe.throw(_("The enrollment window has closed. A manager can start a new enrollment."))
         self.public_key = public_key
-        self.flags.ignore_permissions = True
-        self.save()
+        self.save(ignore_permissions=True)
         return {
             "subnet": network.subnet,
             "address": self.address,
