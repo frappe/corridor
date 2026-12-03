@@ -12,8 +12,6 @@ IGNORE_TEST_RECORD_DEPENDENCIES = ["User", "VPN Server"]
 
 
 class TestVPNAccess(VPNTestCase):
-    """Grants and the hub rules they produce."""
-
     def test_access_control_limits_devices_to_granted_servers(self):
         atlas = self.server(SPOKE, key(2), label="atlas")
         laptop, phone = self.device(), self.device(key(4), actor=OTHER)

@@ -79,7 +79,6 @@ class VPNServer(VPNMember):
         self.issue_token()
 
     def onload(self):
-        """The enrollment command for a server that has no key yet, while its window is open."""
         if self.public_key or not self.has_permission("write") or not self.has_dedicated_user:
             return
         expired = not self.enroll_before or now_datetime() > get_datetime(self.enroll_before)

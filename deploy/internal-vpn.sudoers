@@ -1,5 +1,4 @@
 # Replace frappe with the hub's bench OS user. Install with visudo.
-# The hub job reads peers and handshakes, sets peers and replaces the nftables rules. Nothing else.
 Cmnd_Alias IVPN_SHOW = /usr/bin/wg show ivpn0 public-key, /usr/bin/wg show ivpn0 allowed-ips, \
     /usr/bin/wg show ivpn0 endpoints, /usr/bin/wg show ivpn0 persistent-keepalive, \
     /usr/bin/wg show ivpn0 latest-handshakes

@@ -181,8 +181,6 @@ class VPNTestCase(VPNRequests, IntegrationTestCase):
 
 
 class TestVPNNetwork(VPNTestCase):
-    """Network settings, revisions, the hub job, status and user changes."""
-
     def test_network_settings_are_fixed_once_set_and_validated(self):
         other = self.server(SPOKE, key(2))
         revision = self.revision()

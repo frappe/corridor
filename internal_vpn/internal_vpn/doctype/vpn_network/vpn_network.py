@@ -511,12 +511,10 @@ def has_desk_access() -> bool:
 
 
 def apply_hub():
-    """Scheduled, and enqueued after membership changes."""
     VPNNetwork.load_locked().apply_on_hub()
 
 
 def check_request():
-    """Auth hook."""
     frappe.get_cached_doc("VPN Network").check_request()
 
 

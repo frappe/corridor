@@ -17,8 +17,6 @@ IGNORE_TEST_RECORD_DEPENDENCIES = ["User", "VPN Server"]
 
 
 class TestVPNServer(VPNTestCase):
-    """Servers: the hub, host credentials, enrollment and agent versions."""
-
     def test_hub_cannot_be_disabled_or_deleted(self):
         with self.assertRaises(frappe.ValidationError):
             self.update("VPN Server", self.hub.name, enabled=0)

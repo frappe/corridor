@@ -16,8 +16,6 @@ IGNORE_TEST_RECORD_DEPENDENCIES = ["User", "VPN Server"]
 
 
 class TestVPNDevice(VPNTestCase):
-    """Engineers' devices: ownership, keys, capacity and removal."""
-
     def test_engineers_own_and_manage_only_their_devices(self):
         device = self.device()
         self.assertEqual(frappe.db.get_value("VPN Device", device.name, "owner"), ENGINEER)

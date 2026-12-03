@@ -35,7 +35,6 @@ WG, NFT, SUDO = "/usr/bin/wg", "/usr/sbin/nft", "/usr/bin/sudo"
 MAX_PEERS = 10000
 # Peers per `wg set` call, so a full hub fits in a few calls well under the kernel's argument limit.
 PEERS_PER_SET = 200
-# Paths a spoke uses; enrollment writes them.
 WIREGUARD_DIR = Path("/etc/wireguard")
 CONFIG_DIR = Path("/etc/internal-vpn")
 AGENT_DIR = Path("/opt/internal-vpn")
@@ -88,7 +87,7 @@ MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 
 
 class WireGuard:
-    """A local WireGuard interface. The static parsers are shared with the VPN DocTypes."""
+    """The static parsers are shared with the VPN DocTypes."""
 
     def __init__(self, interface: str, sudo: bool = False):
         if not isinstance(interface, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,15}", interface):
@@ -132,7 +131,6 @@ class WireGuard:
         }
 
     def set_peers(self, changes: list[tuple[str, ...]]):
-        """Apply `(public_key, *arguments)` changes in order, in few `wg set` calls."""
         for start in range(0, len(changes), PEERS_PER_SET):
             arguments = [
                 part for change in changes[start : start + PEERS_PER_SET] for part in ("peer", *change)
@@ -288,7 +286,6 @@ class Host:
         self.hub_address = None
 
     def update(self, state: Path) -> dict:
-        """Fetch membership from the control plane, converge, and report with a ping to the hub."""
         control_plane = ControlPlane(self.config)
 
         def report(revision, digest):

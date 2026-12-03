@@ -25,7 +25,6 @@ class Telemetry:
         self.rows = []
 
     def credential(self) -> tuple[str, str]:
-        """The Datum endpoint and token of the chosen source."""
         if self.network.telemetry == "Pilot":
             path = Path(get_bench_path()).parent / "common_config.toml"
             config = tomllib.loads(path.read_text()).get("telemetry", {}) if path.exists() else {}
@@ -41,7 +40,6 @@ class Telemetry:
 
     @classmethod
     def send_from_hub(cls):
-        """Only the hub's site, with Datum Telemetry chosen, sends."""
         network = frappe.get_doc("VPN Network")
         if frappe.conf.get("internal_vpn_interface") and network.hub and network.telemetry:
             cls(network).send()
@@ -103,7 +101,6 @@ class Telemetry:
         self.add("internal_vpn_hub_apply_success", cint(hub.apply_success))
 
     def add_hub_pings(self):
-        """From the spokes' reports: how many got no answer from the hub, and the slowest answer."""
         server = DocType("VPN Server")
         ((unreachable, slowest),) = (
             frappe.qb.from_(server)
@@ -117,5 +114,4 @@ class Telemetry:
 
 
 def send_telemetry():
-    """Scheduled."""
     Telemetry.send_from_hub()

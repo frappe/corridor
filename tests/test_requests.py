@@ -384,7 +384,6 @@ class MembershipTests(VPNRequests, unittest.TestCase):
 
     @staticmethod
     def retry(action, attempts=5):
-        """Retry a request that lost a conflict, as a user or host would."""
         for attempt in range(attempts):
             try:
                 return action()
