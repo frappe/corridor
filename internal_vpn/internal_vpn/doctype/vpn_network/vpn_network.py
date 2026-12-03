@@ -1,5 +1,6 @@
 import ipaddress
 import logging
+from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlencode
@@ -339,19 +340,22 @@ class VPNNetwork(Document):
         }
         if not self.access_control:
             return access
-        grants = {
-            (grant.server, grant.user): grant.ports or ""
-            for grant in frappe.qb.get_query(
-                "VPN Access", fields=["server", "user", "ports"], for_update=True
-            ).run(as_dict=True)
-        }
+        addresses = {service.name: service.address for service in services}
+        grants = defaultdict(list)
+        for grant in frappe.qb.get_query(
+            "VPN Access", fields=["server", "user", "ports"], order_by="server asc", for_update=True
+        ).run(as_dict=True):
+            if grant.server in addresses:
+                grants[grant.user].append(grant)
         for device in (peer for peer in members.values() if peer.doctype == "VPN Device"):
-            for service in services:
-                ports = grants.get((service.name, device.owner))
-                if ports is not None:
-                    access["rules"].append(
-                        {"source": device.address, "destination": service.address, "ports": ports}
-                    )
+            for grant in grants[device.owner]:
+                access["rules"].append(
+                    {
+                        "source": device.address,
+                        "destination": addresses[grant.server],
+                        "ports": grant.ports or "",
+                    }
+                )
         return access
 
     def on_user_change(self, user, method: str):
