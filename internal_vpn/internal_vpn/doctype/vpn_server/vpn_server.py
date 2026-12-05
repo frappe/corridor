@@ -98,7 +98,7 @@ class VPNServer(VPNMember):
 
     def create_host_user(self) -> str:
         """A dedicated user with only the VPN Host role, which has no Desk access."""
-        email = f"{frappe.scrub(self.label)}-{frappe.generate_hash(length=6)}@vpn-host.invalid"
+        email = f"{frappe.scrub(self.label)}-{frappe.generate_hash(length=6)}@vpn-host.test"
         user = frappe.get_doc(
             {
                 "doctype": "User",
