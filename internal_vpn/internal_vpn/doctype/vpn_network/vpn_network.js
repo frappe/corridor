@@ -30,6 +30,7 @@ class VPNNetworkForm {
 			{ fieldname: "emails", label: __("Emails"), fieldtype: "Small Text", reqd: 1 },
 			({ emails }) =>
 				this.frm.call({
+					doc: this.frm.doc,
 					method: "invite_engineers",
 					args: { emails },
 					freeze: true,
