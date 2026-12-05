@@ -29,14 +29,9 @@ class VPNNetworkForm {
 		frappe.prompt(
 			{ fieldname: "emails", label: __("Emails"), fieldtype: "Small Text", reqd: 1 },
 			({ emails }) =>
-				frappe.call({
-					method: "frappe.core.api.user_invitation.invite_by_email",
-					args: {
-						emails,
-						roles: ["VPN Engineer"],
-						redirect_to_path: "/desk/vpn-device",
-						app_name: "internal_vpn",
-					},
+				this.frm.call({
+					method: "invite_engineers",
+					args: { emails },
 					freeze: true,
 					callback: ({ message }) =>
 						frappe.msgprint(

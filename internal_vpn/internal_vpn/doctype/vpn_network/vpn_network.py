@@ -357,6 +357,13 @@ class VPNNetwork(Document):
                 )
         return access
 
+    @frappe.whitelist(methods=["POST"])
+    def invite_engineers(self, emails: str) -> dict[str, list[str]]:
+        """Frappe checks that the inviter may grant VPN Engineer."""
+        from frappe.core.api.user_invitation import invite_by_email
+
+        return invite_by_email(emails, ["VPN Engineer"], "/desk/vpn-device", "internal_vpn")
+
     def on_user_change(self, user, method: str):
         """Track owner eligibility changes; keep the hub eligible."""
         relevant = set(MEMBER_ROLES.values())

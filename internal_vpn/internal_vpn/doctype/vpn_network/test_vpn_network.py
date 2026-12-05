@@ -5,7 +5,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 import frappe
-from frappe.core.api.user_invitation import invite_by_email
 from frappe.handler import run_doc_method
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_to_date, now_datetime
@@ -213,15 +212,11 @@ class TestVPNNetwork(VPNTestCase):
     def test_managers_invite_engineers(self):
         email = f"vpn-invited-{frappe.generate_hash(length=8)}@example.test"
 
-        def invite(actor, roles=("VPN Engineer",)):
-            return self.act(
-                actor, lambda: invite_by_email(email, list(roles), "/desk/vpn-device", "internal_vpn")
-            )
+        def invite(actor):
+            return self.call(actor, "VPN Network", "VPN Network", "invite_engineers", emails=email)
 
         with self.assertRaises(frappe.PermissionError):
             invite(ENGINEER)
-        with self.assertRaises(frappe.ValidationError):
-            invite(MANAGER, ["VPN Manager"])
         with patch(
             "frappe.core.doctype.user_invitation.user_invitation.UserInvitation.send_invitation_mail"
         ) as mail:
