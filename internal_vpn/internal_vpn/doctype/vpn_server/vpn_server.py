@@ -86,8 +86,10 @@ class VPNServer(VPNMember):
     def onload(self):
         if self.public_key or not self.has_permission("write") or not self.has_dedicated_user:
             return
-        expired = not self.enroll_before or now_datetime() > get_datetime(self.enroll_before)
-        enrollment = {"expired": expired, "expires": self.enroll_before}
+        if not self.enroll_before or now_datetime() > get_datetime(self.enroll_before):
+            self.set_onload("enrollment", {"expired": True})
+            return
+        enrollment = {"expired": False, "expires": self.enroll_before}
         # Not the request's host: managers may work at the hub's VPN address, which a new host cannot reach.
         url = get_url(allow_header_override=False).rstrip("/")
         if urlsplit(url).scheme != "https":
