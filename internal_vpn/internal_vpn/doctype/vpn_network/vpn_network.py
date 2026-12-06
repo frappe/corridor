@@ -64,6 +64,7 @@ class VPNNetwork(Document):
         hub_digest: DF.Data | None
         hub_endpoint: DF.Data | None
         onboarding_minutes: DF.Int
+        retired_addresses: DF.JSON | None
         revision: DF.Int
         stale_minutes: DF.Int
         subnet: DF.Data | None
@@ -86,7 +87,7 @@ class VPNNetwork(Document):
         # System fields come from the locked row: members bump the revision without touching `modified`.
         locked = frappe.db.get_singles_dict(self.doctype, for_update=True, cast=True)
         before = self.get_doc_before_save() or frappe._dict()
-        for field in ("revision", "hub_digest"):
+        for field in ("revision", "hub_digest", "retired_addresses"):
             self.set(field, locked.get(field))
         if self.subnet:
             self.subnet = str(self.parse_or_throw(WireGuard.parse_subnet, self.subnet))
@@ -223,7 +224,7 @@ class VPNNetwork(Document):
             address
             for doctype in MEMBER_ROLES
             for address in frappe.qb.get_query(doctype, fields=["address"], for_update=True).run(pluck=True)
-        }
+        } | set(self.get_retired_addresses())
         if len(used) >= MAX_PEERS + 1:
             frappe.throw(_("Network member limit reached; delete unused members first"))
         address = next(
@@ -232,6 +233,24 @@ class VPNNetwork(Document):
         if not address:
             frappe.throw(_("Subnet exhausted"))
         return address
+
+    def retire_address(self, address: str):
+        """Keep a deleted member's address until the hub applies the current revision, which lacks it."""
+        if not self.hub:
+            return
+        retired = self.get_retired_addresses()
+        retired[address] = cint(self.revision)
+        self.db_set("retired_addresses", frappe.as_json(retired), update_modified=False)
+
+    def release_addresses(self, applied: int):
+        """The hub applied revision `applied`: the addresses retired by then are free."""
+        retired = self.get_retired_addresses()
+        kept = {address: revision for address, revision in retired.items() if revision > applied}
+        if kept != retired:
+            self.db_set("retired_addresses", frappe.as_json(kept) if kept else None, update_modified=False)
+
+    def get_retired_addresses(self) -> dict[str, int]:
+        return dict(frappe.parse_json(self.retired_addresses or "{}"))
 
     def get_membership(self, name: str | None = None) -> tuple[dict, dict[str, dict]]:
         """Enabled members with enabled, eligible owners. With `name`, only that member and the hub."""
@@ -459,8 +478,8 @@ class VPNNetwork(Document):
 
 
 class VPNMember(Document):
-    """A VPN Server or VPN Device. It holds one address until deleted; membership changes advance
-    the network revision."""
+    """A VPN Server or VPN Device. Its address is reused only after it is deleted and the hub has
+    applied that; membership changes advance the network revision."""
 
     system_fields = ("address", "last_handshake")
 
@@ -496,14 +515,14 @@ class VPNMember(Document):
             VPNNetwork.load_locked().advance_revision()
 
     def on_trash(self):
-        """Free the address only once the hub has applied the removal."""
+        """Lock before Frappe deletes the row, or allocation could deadlock on it."""
+        VPNNetwork.load_locked()
+
+    def after_delete(self):
+        """Always a new revision: this copy's `enabled` may be older than the locked row's."""
         network = VPNNetwork.load_locked()
-        if self.enabled:
-            frappe.throw(_("Disable it first, then delete it once the hub has applied the change"))
-        if network.hub:
-            hub, members = network.get_membership()
-            if not network.is_current(hub, hub, members):
-                frappe.throw(_("Wait until the hub has applied the removal"))
+        network.advance_revision()
+        network.retire_address(self.address)
 
     def load_locked(self) -> VPNNetwork:
         """Lock the network, then reload this member from the database with a row lock."""

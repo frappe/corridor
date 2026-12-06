@@ -19,7 +19,7 @@ class VPNDeviceForm {
 	refresh() {
 		const frm = this.frm;
 		frm.set_intro(
-			frm.doc.enabled || frm.is_new() ? "" : __("Disabled. Delete it after the hub applies the change."),
+			frm.doc.enabled || frm.is_new() ? "" : __("Disabled."),
 			"orange"
 		);
 		if (!frm.is_new()) frm.add_custom_button(__("New Configuration"), () => this.new_configuration());

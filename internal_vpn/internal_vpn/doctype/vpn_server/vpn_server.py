@@ -72,6 +72,11 @@ class VPNServer(VPNMember):
         if not self.has_dedicated_user:
             frappe.throw(_("The host user must have only the VPN Host role"))
 
+    def on_trash(self):
+        super().on_trash()
+        if self.name == VPNNetwork.load_locked().hub:
+            frappe.throw(_("The hub cannot be deleted"))
+
     def after_insert(self):
         add_docshare(
             self.doctype, self.name, self.user, read=1, agent=1, flags={"ignore_share_permission": True}
@@ -242,4 +247,6 @@ class VPNServer(VPNMember):
             },
             update_modified=False,
         )
+        if self.name == network.hub and digest is not None:
+            network.release_addresses(revision)
         network.refresh_statuses(self.name)

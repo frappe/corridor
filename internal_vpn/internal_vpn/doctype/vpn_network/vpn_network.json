@@ -15,7 +15,8 @@
     "guest_requests",
     "telemetry",
     "revision",
-    "hub_digest"
+    "hub_digest",
+    "retired_addresses"
   ],
   "fields": [
     {
@@ -93,6 +94,13 @@
       "fieldname": "hub_digest",
       "label": "Hub Digest",
       "fieldtype": "Data",
+      "read_only": 1,
+      "hidden": 1
+    },
+    {
+      "fieldname": "retired_addresses",
+      "label": "Retired Addresses",
+      "fieldtype": "JSON",
       "read_only": 1,
       "hidden": 1
     }

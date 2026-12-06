@@ -2,7 +2,7 @@ frappe.ui.form.on("VPN Server", {
 	refresh(frm) {
 		frm.set_intro("");
 		if (!frm.doc.enabled && !frm.is_new())
-			frm.set_intro(__("Disabled. Delete it after the hub applies the change."), "orange");
+			frm.set_intro(__("Disabled."), "orange");
 		const enrollment = frm.doc.__onload?.enrollment;
 		if (enrollment?.expired) {
 			frm.set_intro(__("The enrollment window has closed. Use New Enrollment to open another."), "orange");

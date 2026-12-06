@@ -2,8 +2,10 @@ from unittest.mock import patch
 
 import frappe
 
+from internal_vpn.host import WireGuard
 from internal_vpn.internal_vpn.doctype.vpn_network.test_vpn_network import (
     ENGINEER,
+    HUB,
     MANAGER,
     MODULE,
     OTHER,
@@ -52,36 +54,39 @@ class TestVPNDevice(VPNTestCase):
         self.assertEqual(self.revision(), revision)
         self.assertEqual(frappe.db.get_value("VPN Device", device.name, "public_key"), key(3))
 
-    def test_delete_waits_for_the_hub_and_disabled_members_keep_their_place(self):
+    def test_delete_is_one_step_and_the_address_waits_for_the_hub(self):
         with patch(f"{MODULE}.MAX_PEERS", 2):
             device = self.device()
             self.report_hub()
-            with self.assertRaises(frappe.ValidationError):
-                self.delete("VPN Device", device.name)
-            self.update("VPN Device", device.name, enabled=0)
-            with self.assertRaises(frappe.ValidationError):
-                self.delete("VPN Device", device.name)
+            revision = self.revision()
+            self.delete("VPN Device", device.name, actor=ENGINEER)
+            self.assertEqual(self.revision(), revision + 1)
+            self.assertNotIn(device.address, self.peers())
             self.assertNotEqual(self.device(key(4)).address, device.address)
             with self.assertRaises(frappe.ValidationError):
                 self.device(key(5))
             self.report_hub()
-            self.delete("VPN Device", device.name, actor=ENGINEER)
             self.assertEqual(self.device(key(5)).address, device.address)
 
-    def test_delete_requires_fresh_report_when_membership_returns_to_old_digest(self):
+    def test_a_report_from_before_the_delete_keeps_the_address(self):
+        """The hub may still apply a snapshot it fetched before the delete."""
         device = self.device()
+        before = self.hub_configuration()
         self.update("VPN Device", device.name, enabled=0)
-        self.report_hub()
-        self.update("VPN Device", device.name, enabled=1)
-        # The hub may apply this configuration without successfully reporting it.
-        self.hub_configuration()
-        self.update("VPN Device", device.name, enabled=0)
-        self.assertEqual(self.hub_status(), "Pending")
-        with self.assertRaises(frappe.ValidationError):
-            self.delete("VPN Device", device.name)
-        self.report_hub()
-        self.assertEqual(self.hub_status(), "Current")
         self.delete("VPN Device", device.name)
+        self.call(
+            HUB,
+            "VPN Server",
+            self.hub.name,
+            "report",
+            revision=before["revision"],
+            success=True,
+            digest=WireGuard.digest(before),
+            agent=WireGuard.agent_digest(),
+        )
+        self.assertNotEqual(self.device(key(4)).address, device.address)
+        self.report_hub()
+        self.assertEqual(self.device(key(5)).address, device.address)
 
     def test_managers_are_told_about_new_devices(self):
         with patch("frappe.email.doctype.notification.notification.enqueue_create_notification") as alerts:
