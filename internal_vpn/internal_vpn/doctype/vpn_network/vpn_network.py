@@ -100,6 +100,8 @@ class VPNNetwork(Document):
             frappe.throw(_("Change the subnet before adding servers or devices"))
         if self.hub_endpoint:
             self.hub_endpoint = self.parse_or_throw(WireGuard.parse_endpoint, self.hub_endpoint)
+        if 0 < cint(self.stale_minutes) < 2:
+            frappe.throw(_("Stale After must be at least 2 minutes, as spokes report about once a minute"))
         self.validate_hub(before.hub)
         if self.telemetry and self.telemetry != before.telemetry:
             Telemetry(self).credential()

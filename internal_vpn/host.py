@@ -75,7 +75,7 @@ Description=Refresh internal VPN membership
 
 [Timer]
 OnBootSec=10s
-OnUnitInactiveSec=15s
+OnUnitInactiveSec=60s
 AccuracySec=1s
 Unit=internal-vpn-update.service
 

@@ -46,7 +46,7 @@
       "fieldtype": "Int",
       "default": "5",
       "non_negative": 1,
-      "description": "A server that has not reported for this long is Stale, and managers are notified."
+      "description": "A server that has not reported for this long is Stale, and managers are notified. At least 2."
     },
     {
       "fieldname": "access_control",

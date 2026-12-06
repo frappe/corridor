@@ -189,6 +189,7 @@ class TestVPNNetwork(VPNTestCase):
             {"hub_endpoint": ""},
             {"hub_endpoint": "invalid"},
             {"hub_endpoint": "0.0.0.0:1"},
+            {"stale_minutes": 1},
         ):
             with self.subTest(values=values), self.assertRaises(frappe.ValidationError):
                 self.save_network(**values)
