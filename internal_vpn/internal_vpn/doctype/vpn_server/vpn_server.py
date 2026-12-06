@@ -1,6 +1,6 @@
 import re
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import frappe
 from frappe import _
@@ -82,9 +82,19 @@ class VPNServer(VPNMember):
         if self.public_key or not self.has_permission("write") or not self.has_dedicated_user:
             return
         expired = not self.enroll_before or now_datetime() > get_datetime(self.enroll_before)
+        enrollment = {"expired": expired, "expires": self.enroll_before}
+        # Not the request's host: managers may work at the hub's VPN address, which a new host cannot reach.
+        url = get_url(allow_header_override=False).rstrip("/")
+        if urlsplit(url).scheme != "https":
+            enrollment["error"] = _(
+                "The enrollment command needs this site's HTTPS address, but it is {0}. "
+                "Set host_name in the site config, for example https://vpn.example.com."
+            ).format(url)
+            self.set_onload("enrollment", enrollment)
+            return
         user = frappe.get_doc("User", self.user)
         token = f"{user.api_key}:{user.get_password('api_secret')}"
-        agent = get_url("/api/method/run_doc_method?") + urlencode(
+        agent = f"{url}/api/method/run_doc_method?" + urlencode(
             {"dt": self.doctype, "dn": self.name, "method": "agent"}
         )
         # The token goes through stdin, so it stays out of process lists and sudo's log.
@@ -92,9 +102,9 @@ class VPNServer(VPNMember):
             f"printf 'Authorization: token %s\\n' '{token}' | "
             f'curl -fsS --connect-timeout 10 --max-time 60 -H @- "{agent}" -o /tmp/ivpn-host.py && '
             f"printf '%s\\n' '{token}' | "
-            f"sudo python3 /tmp/ivpn-host.py enroll --url {get_url()} --server {self.name}"
+            f"sudo python3 /tmp/ivpn-host.py enroll --url {url} --server {self.name}"
         )
-        self.set_onload("enrollment", {"expired": expired, "expires": self.enroll_before, "command": command})
+        self.set_onload("enrollment", {**enrollment, "command": command})
 
     def create_host_user(self) -> str:
         """A dedicated user with only the VPN Host role, which has no Desk access."""

@@ -17,6 +17,12 @@ IGNORE_TEST_RECORD_DEPENDENCIES = ["User", "VPN Server"]
 
 
 class TestVPNServer(VPNTestCase):
+    def setUp(self):
+        super().setUp()
+        site = patch.dict(frappe.conf, {"host_name": "https://vpn.example.test"})
+        site.start()
+        self.addCleanup(site.stop)
+
     def test_hub_cannot_be_disabled_or_deleted(self):
         with self.assertRaises(frappe.ValidationError):
             self.update("VPN Server", self.hub.name, enabled=0)
@@ -119,7 +125,8 @@ class TestVPNServer(VPNTestCase):
         self.assertNotIn(server.address, self.peers())
         enrollment = self.enrollment(server.name)
         self.assertFalse(enrollment["expired"])
-        self.assertIn("enroll --url http", enrollment["command"])
+        self.assertIn("enroll --url https://vpn.example.test --server", enrollment["command"])
+        self.assertIn('"https://vpn.example.test/api/method/run_doc_method?', enrollment["command"])
         self.assertIn(f"--server {server.name}", enrollment["command"])
         old_secret = frappe.get_doc("User", host).get_password("api_secret")
         self.assertIn(old_secret, enrollment["command"])
@@ -141,6 +148,15 @@ class TestVPNServer(VPNTestCase):
         with self.assertRaises(frappe.ValidationError):
             self.call(host, "VPN Server", server.name, "enroll", public_key=key(8))
         self.assertIsNone(self.enrollment(server.name))
+
+    def test_enrollment_command_needs_the_sites_https_address(self):
+        """Never the request's host: managers may work at the hub's VPN address over HTTP."""
+        server = self.new_server()
+        for host_name in ("http://vpn.example.test", None):
+            with self.subTest(host_name=host_name), patch.dict(frappe.conf, {"host_name": host_name}):
+                enrollment = self.enrollment(server.name)
+                self.assertNotIn("command", enrollment)
+                self.assertIn("host_name", enrollment["error"])
 
     def test_enrollment_is_refused_late_for_the_hub_and_restarts_on_request(self):
         server = self.new_server()

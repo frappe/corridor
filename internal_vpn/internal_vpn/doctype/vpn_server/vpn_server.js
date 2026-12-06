@@ -6,6 +6,8 @@ frappe.ui.form.on("VPN Server", {
 		const enrollment = frm.doc.__onload?.enrollment;
 		if (enrollment?.expired) {
 			frm.set_intro(__("The enrollment window has closed. Use New Enrollment to open another."), "orange");
+		} else if (enrollment?.error) {
+			frm.set_intro(frappe.utils.escape_html(enrollment.error), "red");
 		} else if (enrollment) {
 			frm.set_intro(
 				__("Run this as root on the server before {0}. It works once.", [
