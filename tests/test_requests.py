@@ -269,7 +269,6 @@ class MembershipTests(VPNRequests, unittest.TestCase):
             ("GET", "/", {}, 302),
             ("GET", "/assets/../desk", {}, 302),
             ("GET", "/private/files/x.txt", {}, 302),
-            ("GET", "/api/method/frappe.realtime.get_user_info", {}, 403),
             ("GET", "/api/v2/method/ping", {}, 403),
             ("GET", "/api/resource/User", {}, 403),
             ("POST", f"/api/method/{sign_up}", {}, 403),
@@ -280,6 +279,8 @@ class MembershipTests(VPNRequests, unittest.TestCase):
             ("GET", "/api/resource/User", {"headers": {"Authorization": "bad"}}, 403),
         ]
         self.save_network(guest_requests="Deny")
+        realtime = "/api/method/frappe.realtime.get_user_info"
+        self.assertEqual(self.guest("GET", realtime)[::2], (403, False))
         for method, path, options, status in allowed + denied:
             with self.subTest(method=method, path=path, options=options):
                 got, location, logged = self.guest(method, path, **options)
@@ -297,7 +298,8 @@ class MembershipTests(VPNRequests, unittest.TestCase):
                 self.assertEqual(response.status_code, 200)
 
         self.save_network(guest_requests="Log")
-        self.assertEqual(self.guest("GET", "/api/method/frappe.realtime.get_user_info")[::2], (200, True))
+        self.assertEqual(self.guest("GET", realtime)[::2], (200, False))
+        self.assertEqual(self.guest("GET", "/api/resource/User")[::2], (403, True))
         self.assertEqual(self.guest("GET", "/login")[::2], (200, False))
 
     def test_polling_and_revocation_leave_consistent_snapshots(self):

@@ -475,9 +475,11 @@ class VPNNetwork(Document):
         path = self.get_request_path()
         if self.is_open_path(path):
             return
-        log = frappe.logger("internal_vpn.guest")
-        log.setLevel(logging.INFO)  # Frappe keeps only errors outside developer mode
-        log.info("%s %s %r from %s", self.guest_requests, request.method, path, frappe.local.request_ip)
+        # The realtime server checks every socket, guests' too: logging those would hide the rest.
+        if request.path not in REALTIME_PATHS:
+            log = frappe.logger("internal_vpn.guest")
+            log.setLevel(logging.INFO)  # Frappe keeps only errors outside developer mode
+            log.info("%s %s %r from %s", self.guest_requests, request.method, path, frappe.local.request_ip)
         if self.guest_requests != "Deny":
             return
         if request.method in ("GET", "HEAD") and not path.startswith("/api/"):
