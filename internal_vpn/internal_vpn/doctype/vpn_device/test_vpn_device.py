@@ -54,6 +54,14 @@ class TestVPNDevice(VPNTestCase):
         self.assertEqual(self.revision(), revision)
         self.assertEqual(frappe.db.get_value("VPN Device", device.name, "public_key"), key(3))
 
+    def test_a_device_needs_a_key(self):
+        """The form makes one on save; a device made through the API must bring its own."""
+        for public_key in (None, ""):
+            doc = frappe.get_doc({"doctype": "VPN Device", "label": "laptop", "public_key": public_key})
+            with self.subTest(public_key=public_key), self.assertRaises(frappe.ValidationError):
+                self.act(ENGINEER, doc.insert)
+        self.assertFalse(frappe.db.count("VPN Device"))
+
     def test_delete_is_one_step_and_the_address_waits_for_the_hub(self):
         with patch(f"{MODULE}.MAX_PEERS", 2):
             device = self.device()

@@ -1,4 +1,5 @@
 import frappe
+from frappe import _
 
 from internal_vpn.internal_vpn.doctype.vpn_network.vpn_network import VPNMember
 
@@ -18,8 +19,16 @@ class VPNDevice(VPNMember):
         enabled: DF.Check
         label: DF.Data
         last_handshake: DF.Datetime | None
-        public_key: DF.Data
+        public_key: DF.Data | None
     # end: auto-generated types
+
+    def validate(self):
+        super().validate()
+        # Not mandatory in the form: it makes the keys on save when the field is empty.
+        if not self.public_key:
+            frappe.throw(
+                _("Enter this device's WireGuard public key, or save it from its form, which makes one")
+            )
 
     def onload(self):
         network = self.load_locked()

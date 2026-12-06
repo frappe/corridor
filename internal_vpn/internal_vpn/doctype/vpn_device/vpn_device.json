@@ -23,7 +23,6 @@
       "fieldname": "public_key",
       "label": "WireGuard Public Key",
       "fieldtype": "Data",
-      "reqd": 1,
       "unique": 1,
       "description": "Leave empty to make keys in your browser when you save. The private key never leaves it."
     },

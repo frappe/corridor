@@ -494,7 +494,7 @@ class VPNMember(Document):
         if before:
             for field in self.system_fields:
                 self.set(field, before.get(field))
-        # A server has no key until it enrolls; devices require one in their DocType.
+        # A server has no key until it enrolls; a device checks for its own.
         self.public_key = (
             VPNNetwork.parse_or_throw(WireGuard.validate_public_key, self.public_key)
             if self.public_key
