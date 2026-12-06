@@ -26,29 +26,46 @@ class VPNNetworkForm {
 	}
 
 	invite_engineer() {
-		frappe.prompt(
-			{ fieldname: "emails", label: __("Emails"), fieldtype: "Small Text", reqd: 1 },
-			({ emails }) =>
-				this.frm.call({
-					doc: this.frm.doc,
-					method: "invite_engineers",
-					args: { emails },
-					freeze: true,
-					callback: ({ message }) =>
-						frappe.msgprint(
-							[
-								[__("Invited"), message.invited_emails],
-								[__("Already invited"), message.pending_invite_emails],
-								[__("Already accepted"), message.accepted_invite_emails],
-								[__("Disabled users"), message.disabled_user_emails],
-							]
-								.filter(([, emails]) => emails.length)
-								.map(([label, emails]) => `${label}: ${frappe.utils.escape_html(emails.join(", "))}`)
-								.join("<br>"),
-							__("Invite Engineer")
-						),
-				}),
-			__("Invite Engineer")
-		);
+		const dialog = new frappe.ui.Dialog({
+			title: __("Invite Engineer"),
+			// Enter adds an address; only the button sends.
+			no_submit_on_enter: true,
+			fields: [
+				{
+					fieldname: "emails",
+					label: __("Emails"),
+					fieldtype: "MultiSelectPills",
+					description: __("Type an address and press Enter. Invitations give the VPN Engineer role."),
+					get_data: (text) => (text.trim() ? [text.trim()] : []),
+				},
+			],
+			primary_action_label: __("Invite"),
+			primary_action: ({ emails }) => this.invite(dialog, emails || []),
+		});
+		dialog.show();
+	}
+
+	invite(dialog, emails) {
+		this.frm.call({
+			doc: this.frm.doc,
+			method: "invite_engineers",
+			args: { emails: emails.join(", ") },
+			freeze: true,
+			callback: ({ message }) => {
+				dialog.hide();
+				frappe.msgprint(
+					[
+						[__("Invited"), message.invited_emails],
+						[__("Already invited"), message.pending_invite_emails],
+						[__("Already accepted"), message.accepted_invite_emails],
+						[__("Disabled users"), message.disabled_user_emails],
+					]
+						.filter(([, emails]) => emails.length)
+						.map(([label, emails]) => `${label}: ${frappe.utils.escape_html(emails.join(", "))}`)
+						.join("<br>"),
+					__("Invite Engineer")
+				);
+			},
+		});
 	}
 }
