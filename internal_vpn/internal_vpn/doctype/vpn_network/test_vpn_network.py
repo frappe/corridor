@@ -467,6 +467,36 @@ class TestVPNNetwork(VPNTestCase):
         self.assertIn(ENGINEER, users)  # not limited until the onboarding window ends
         self.assertIn(HUB, users)
 
+    def test_sessions_from_the_onboarding_window_end_with_it(self):
+        """Realtime accepts any session, so one from the public domain must not outlive the window."""
+        self.save_network(actor="Administrator", vpn_only_desk=1, onboarding_minutes=30)
+        device = self.device()
+        sessions = frappe.qb.DocType("Sessions")
+        columns = (sessions.sid, sessions.user, sessions.sessiondata, sessions.lastupdate, sessions.status)
+
+        def session(minutes_ago):
+            sid = frappe.generate_hash()
+            data = frappe.as_json({"creation": str(add_to_date(now_datetime(), minutes=-minutes_ago))})
+            frappe.qb.into(sessions).columns(*columns).insert(
+                sid, ENGINEER, data, now_datetime(), "Active"
+            ).run()
+            return sid
+
+        during, after = session(35), session(5)
+        network = frappe.get_doc("VPN Network")
+        network.end_onboarding_sessions()
+        self.assertEqual(self.session_ids(), {during, after})  # the window has not ended yet
+        frappe.db.set_value("VPN Device", device.name, "creation", add_to_date(now_datetime(), minutes=-40))
+        network.end_onboarding_sessions()
+        self.assertEqual(self.session_ids(), {after})
+
+    @staticmethod
+    def session_ids():
+        sessions = frappe.qb.DocType("Sessions")
+        return set(
+            frappe.qb.from_(sessions).select(sessions.sid).where(sessions.user == ENGINEER).run(pluck=True)
+        )
+
     def test_desktop_entry_is_scoped_to_vpn_desk_roles(self):
         from frappe.apps import get_apps
 

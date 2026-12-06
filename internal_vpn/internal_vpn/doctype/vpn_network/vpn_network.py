@@ -9,6 +9,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.query_builder import DocType
+from frappe.query_builder.functions import Min
 from frappe.utils import add_to_date, cint, convert_utc_to_system_timezone, get_datetime, now_datetime
 from werkzeug.exceptions import abort
 from werkzeug.utils import redirect
@@ -128,6 +129,28 @@ class VPNNetwork(Document):
         for user in frappe.qb.from_(sessions).select(sessions.user).distinct().run(pluck=True):
             if self.is_vpn_required(user):
                 clear_sessions(user, keep_current=user == frappe.session.user, force=True)
+
+    def end_onboarding_sessions(self):
+        """An engineer may sign in on the public domain inside the onboarding window, and realtime would
+        still accept that session after it. A session started after the window came over the VPN."""
+        from frappe.sessions import delete_session
+
+        if not self.vpn_only_desk:
+            return
+        device, sessions = DocType("VPN Device"), DocType("Sessions")
+        firsts = frappe.qb.from_(device).select(device.owner, Min(device.creation)).groupby(device.owner)
+        ends = {}
+        for user, first in firsts.run():
+            end = add_to_date(first, minutes=cint(self.onboarding_minutes))
+            if end < now_datetime():
+                ends[user] = end
+        if not ends:
+            return
+        query = frappe.qb.from_(sessions).select(sessions.sid, sessions.user, sessions.sessiondata)
+        for sid, user, data in query.where(sessions.user.isin(list(ends))).run():
+            started = frappe.parse_json(data).get("creation")  # get_datetime(None) is now
+            if (not started or get_datetime(started) < ends[user]) and self.is_vpn_required(user):
+                delete_session(sid_hash=sid, user=user, reason="Onboarding window ended")
 
     def validate_hub(self, previous: str | None):
         if previous and self.hub != previous:
@@ -577,6 +600,10 @@ def check_request():
 def login_via_key(key: str):
     """Overrides Frappe's sign-in link, which must stay open to guests."""
     frappe.get_cached_doc("VPN Network").login_via_key(key)
+
+
+def end_onboarding_sessions():
+    frappe.get_cached_doc("VPN Network").end_onboarding_sessions()
 
 
 def refresh_statuses():
