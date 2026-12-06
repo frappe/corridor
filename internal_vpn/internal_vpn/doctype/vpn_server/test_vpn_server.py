@@ -58,6 +58,12 @@ class TestVPNServer(VPNTestCase):
         with self.assertRaises(frappe.ValidationError):
             self.call(MANAGER, "VPN Server", server.name, "new_enrollment")
 
+    def test_deleting_a_server_retires_its_host_user(self):
+        server = self.server(SPOKE, key(2))
+        self.assertEqual(frappe.db.get_value("User", SPOKE, "enabled"), 1)
+        self.delete("VPN Server", server.name)
+        self.assertEqual(frappe.db.get_value("User", SPOKE, ["enabled", "api_key"]), (0, None))
+
     def test_outdated_spoke_agents_are_flagged(self):
         atlas = self.server(SPOKE, key(2), label="atlas")
         self.report_hub()

@@ -77,6 +77,16 @@ class VPNServer(VPNMember):
         if self.name == VPNNetwork.load_locked().hub:
             frappe.throw(_("The hub cannot be deleted"))
 
+    def after_delete(self):
+        """Its host user's token must stop working with it. Each server has its own user."""
+        super().after_delete()
+        if not self.has_dedicated_user:
+            return
+        user = frappe.get_doc("User", self.user)
+        user.enabled = 0
+        user.api_key = None
+        user.save(ignore_permissions=True)
+
     def after_insert(self):
         add_docshare(
             self.doctype, self.name, self.user, read=1, agent=1, flags={"ignore_share_permission": True}
