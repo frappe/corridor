@@ -173,6 +173,30 @@ class MembershipTests(VPNRequests, unittest.TestCase):
         self.save_network(vpn_only_desk=0)
         self.assertEqual(status(manager, **public), 200)
 
+    def test_vpn_only_staff_off_the_vpn_are_sent_to_it(self):
+        public = {**self.api_headers(MANAGER), "X-Real-IP": "203.0.113.9"}
+        self.save_network(vpn_only_desk=1)
+        hub = f"http://{self.hub.address}"
+
+        def use_vpn(client, redirect_to):
+            query = {"redirect-to": redirect_to}
+            with client.get("/use-vpn", query_string=query, headers=public) as response:
+                self.assertEqual(response.status_code, 200)
+                return response.get_data(as_text=True)
+
+        with self.http(use_cookies=False) as client:
+            with client.get("/desk/vpn-device?view=1", headers=public) as response:
+                self.assertEqual(response.status_code, 302)
+                self.assertTrue(
+                    response.headers["Location"].endswith(
+                        "/use-vpn?" + urlencode({"redirect-to": "/desk/vpn-device?view=1"})
+                    )
+                )
+            self.assertIn(f'href="{hub}/desk/vpn-device?view=1"', use_vpn(client, "/desk/vpn-device?view=1"))
+            self.assertIn(f'href="{hub}/desk"', use_vpn(client, "other.example"))
+            with client.get("/logout", headers=public) as response:
+                self.assertEqual(response.status_code, 200)
+
     def test_sign_in_links_move_vpn_only_staff_to_the_vpn(self):
         self.save_network(vpn_only_desk=1)
 

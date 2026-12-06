@@ -1,0 +1,17 @@
+{% extends "templates/web.html" %}
+{% block navbar %}{% endblock %}
+{% block footer %}{% endblock %}
+{% block page_content %}
+<div class="error-page">
+	<div>
+		<h4 class="page-card-head">{{ title }}</h4>
+		<div class="details">
+			<p>{{ _("Staff reach this site only over the VPN. Connect to it, then open this site at its VPN address.") }}</p>
+			{% if vpn_url %}
+			<p><a class="btn btn-primary btn-sm btn-block" href="{{ vpn_url | e }}">{{ _("Open over the VPN") }}</a></p>
+			{% endif %}
+			<p><a class="btn btn-default btn-sm btn-block" href="/logout">{{ _("Sign Out") }}</a></p>
+		</div>
+	</div>
+</div>
+{% endblock %}

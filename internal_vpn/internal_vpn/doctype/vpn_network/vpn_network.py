@@ -40,6 +40,8 @@ GUEST_PATHS = frozenset(
     }
 )
 GUEST_PATH_PREFIXES = ("/assets/", "/files/")
+# What VPN-only staff reach off the VPN: the page that sends them there, and sign-out.
+OFF_VPN_PATHS = frozenset({"/use-vpn", "/logout"})
 # The realtime server checks sessions through these, from the server, not over the VPN.
 REALTIME_PATHS = frozenset(
     {"/api/method/frappe.realtime.get_user_info", "/api/method/frappe.realtime.has_permission"}
@@ -112,6 +114,18 @@ class VPNNetwork(Document):
     def on_update(self):
         if self.has_value_changed("revision") or self.has_value_changed("stale_minutes"):
             self.refresh_statuses()
+        if self.has_value_changed("vpn_only_desk") and self.vpn_only_desk:
+            self.clear_staff_sessions()
+
+    def clear_staff_sessions(self):
+        """Sessions from before VPN-Only Desk may belong to the public domain, and realtime accepts
+        any session. The current one stays, so this save completes."""
+        from frappe.sessions import clear_sessions
+
+        sessions = frappe.qb.DocType("Sessions")
+        for user in frappe.qb.from_(sessions).select(sessions.user).distinct().run(pluck=True):
+            if self.is_vpn_required(user):
+                clear_sessions(user, keep_current=user == frappe.session.user, force=True)
 
     def validate_hub(self, previous: str | None):
         if previous and self.hub != previous:
@@ -430,12 +444,8 @@ class VPNNetwork(Document):
         user = frappe.session.user
         if user in ("", "Guest"):
             self.check_guest()
-        elif (
-            self.get_request_path() not in REALTIME_PATHS
-            and self.is_vpn_required(user)
-            and not self.is_request_over_vpn
-        ):
-            raise frappe.PermissionError(_("Use the VPN to reach this site"))
+        else:
+            self.check_staff(user)
 
     @staticmethod
     def get_request_path() -> str:
@@ -443,12 +453,27 @@ class VPNNetwork(Document):
         cmd = frappe.form_dict.cmd
         return f"/api/method/{cmd}" if cmd else frappe.request.path.rstrip("/") or "/"
 
+    def check_staff(self, user: str):
+        path = self.get_request_path()
+        if path in REALTIME_PATHS or path in OFF_VPN_PATHS or self.is_open_path(path):
+            return
+        if not self.is_vpn_required(user) or self.is_request_over_vpn:
+            return
+        request = frappe.request
+        if request.method in ("GET", "HEAD") and not path.startswith("/api/"):
+            abort(redirect("/use-vpn?" + urlencode({"redirect-to": request.full_path.rstrip("?")})))
+        raise frappe.PermissionError(_("Use the VPN to reach this site"))
+
+    @staticmethod
+    def is_open_path(path: str) -> bool:
+        return path in GUEST_PATHS or (path.startswith(GUEST_PATH_PREFIXES) and ".." not in path)
+
     def check_guest(self):
         if len(frappe.get_request_header("Authorization", "").split(" ")) == 2:
             return  # Frappe refuses a token that did not sign in, right after the auth hooks
         request = frappe.request
         path = self.get_request_path()
-        if path in GUEST_PATHS or (path.startswith(GUEST_PATH_PREFIXES) and ".." not in path):
+        if self.is_open_path(path):
             return
         log = frappe.logger("internal_vpn.guest")
         log.setLevel(logging.INFO)  # Frappe keeps only errors outside developer mode

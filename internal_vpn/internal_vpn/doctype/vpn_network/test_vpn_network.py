@@ -453,6 +453,19 @@ class TestVPNNetwork(VPNTestCase):
                 )
         self.assertEqual(self.hub_status(), "Current")
 
+    def test_vpn_only_desk_signs_out_staff_when_turned_on(self):
+        """Their sessions may belong to the public domain, where realtime still accepts them."""
+        sessions = frappe.qb.DocType("Sessions")
+        columns = (sessions.sid, sessions.user, sessions.sessiondata, sessions.lastupdate, sessions.status)
+        for user in (MANAGER, ENGINEER, HUB):
+            row = (frappe.generate_hash(), user, "{}", now_datetime(), "Active")
+            frappe.qb.into(sessions).columns(*columns).insert(*row).run()
+        self.save_network(actor="Administrator", vpn_only_desk=1)
+        users = frappe.qb.from_(sessions).select(sessions.user).run(pluck=True)
+        self.assertNotIn(MANAGER, users)
+        self.assertIn(ENGINEER, users)  # not limited until the onboarding window ends
+        self.assertIn(HUB, users)
+
     def test_desktop_entry_is_scoped_to_vpn_desk_roles(self):
         from frappe.apps import get_apps
 
