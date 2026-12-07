@@ -550,6 +550,7 @@ class InstallerTests(unittest.TestCase):
             service,
         )
         self.assertIn(f"PathChanged={wake}\n", (self.paths["units"] / "internal-vpn-update.path").read_text())
+        self.assertIn("StartLimitIntervalSec=0\n", service)  # a burst of wakes must not stop the path unit
         self.assertIn(("/usr/bin/systemctl", "restart", "internal-vpn-update.path"), self.commands)
 
     def test_a_wake_file_must_be_a_plain_absolute_path(self):

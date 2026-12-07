@@ -40,7 +40,7 @@ class VPNServer(VPNMember):
         reported_at: DF.Datetime | None
         reported_digest: DF.Data | None
         reported_revision: DF.Int
-        status: DF.Literal["Pending", "Current", "Failed", "Stale", "Never Reported"]
+        status: DF.Literal["Not Enrolled", "Pending", "Current", "Failed", "Stale", "Never Reported"]
         user: DF.Link | None
     # end: auto-generated types
 
@@ -63,6 +63,8 @@ class VPNServer(VPNMember):
         if not self.user:
             self.user = self.create_host_user()
         self.enroll_before = add_to_date(now_datetime(), minutes=ENROLL_MINUTES)
+        # Set here too: statuses are computed only once the network has a hub.
+        self.status = "Pending" if self.public_key else "Not Enrolled"
 
     def validate(self):
         super().validate()
@@ -176,6 +178,8 @@ class VPNServer(VPNMember):
             frappe.throw(_("The enrollment window has closed. A manager can start a new enrollment."))
         self.public_key = public_key
         self.save(ignore_permissions=True)
+        if hub:  # no hub to compute statuses yet
+            self.db_set("status", "Pending", update_modified=False)
         result = {"subnet": network.subnet, "address": self.address, "token": self.issue_token()}
         if not hub:
             result["hub_public_key"] = frappe.db.get_value(
@@ -201,7 +205,7 @@ class VPNServer(VPNMember):
         """For a rebuilt host: drop its key and token, and open a new window."""
         self.check_permission("write")
         if self.name == self.load_locked().hub:
-            frappe.throw(_("Set up the hub by hand"))
+            frappe.throw(_("The hub cannot enroll again: every spoke pins its key"))
         self.public_key = None
         self.save()
         self.db_set(

@@ -44,7 +44,7 @@
       "label": "WireGuard Public Key",
       "fieldtype": "Data",
       "unique": 1,
-      "description": "Filled in when the server enrolls. Paste the key by hand only for the hub."
+      "description": "Filled in when the server enrolls."
     },
     {
       "fieldname": "address",
@@ -66,17 +66,18 @@
       "label": "Enroll Before",
       "fieldtype": "Datetime",
       "read_only": 1,
-      "description": "Use New Enrollment to reopen the window."
+      "description": "Use New Enrollment to reopen the window.",
+      "depends_on": "eval:!doc.public_key"
     },
     {
       "fieldname": "status",
       "label": "Status",
       "fieldtype": "Select",
-      "options": "Pending\nCurrent\nFailed\nStale\nNever Reported",
-      "default": "Pending",
+      "options": "Not Enrolled\nPending\nCurrent\nFailed\nStale\nNever Reported",
+      "default": "Not Enrolled",
       "read_only": 1,
       "in_standard_filter": 1,
-      "description": "Current: the host applied the latest membership. Stale: its reports stopped. Never Reported: its host is not set up yet."
+      "description": "Not Enrolled: its enrollment command has not run. Pending: it has not applied the latest change yet. Stale: its reports stopped. Never Reported: enrolled, but no report since."
     },
     {
       "fieldname": "last_handshake",

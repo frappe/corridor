@@ -130,6 +130,7 @@ class TestVPNServer(VPNTestCase):
         self.assertIn("VPN Host", frappe.get_roles(host))
         self.assertEqual(frappe.db.get_value("User", host, "user_type"), "Website User")
         self.assertNotIn(server.address, self.peers())
+        self.assertEqual(frappe.db.get_value("VPN Server", server.name, "status"), "Not Enrolled")
         enrollment = self.enrollment(server.name)
         self.assertFalse(enrollment["expired"])
         self.assertIn("enroll --url https://vpn.example.test --server", enrollment["command"])
@@ -152,9 +153,12 @@ class TestVPNServer(VPNTestCase):
         self.assertEqual(result["token"].split(":")[1], new_secret)
         self.assertEqual(self.revision(), revision + 1)
         self.assertIn(server.address, self.peers())
+        self.assertEqual(frappe.db.get_value("VPN Server", server.name, "status"), "Pending")
         with self.assertRaises(frappe.ValidationError):
             self.call(host, "VPN Server", server.name, "enroll", public_key=key(8))
         self.assertIsNone(self.enrollment(server.name))
+        self.call(MANAGER, "VPN Server", server.name, "new_enrollment")
+        self.assertEqual(frappe.db.get_value("VPN Server", server.name, "status"), "Not Enrolled")
 
     def test_enrollment_command_needs_the_sites_https_address(self):
         """Never the request's host: managers may work at the hub's VPN address over HTTP."""
@@ -171,10 +175,13 @@ class TestVPNServer(VPNTestCase):
         server = self.new_server(label="hub-2")
         command = self.enrollment(server.name)["command"]
         self.assertTrue(command.endswith(f" --hub-wake {VPNNetwork.get_wake_path()}"))
+        self.assertEqual(frappe.db.get_value("VPN Server", server.name, "status"), "Not Enrolled")
         with self.assertRaises(frappe.ValidationError):
             self.call(server.user, "VPN Server", server.name, "enroll", public_key=key(7))
         result = self.call(server.user, "VPN Server", server.name, "enroll", public_key=key(7), hub=True)
         self.assertEqual(set(result), {"subnet", "address", "token"})
+        # No hub computes statuses yet, so enrollment sets it.
+        self.assertEqual(frappe.db.get_value("VPN Server", server.name, "status"), "Pending")
 
         spoke = self.new_server(label="atlas")
         frappe.db.set_single_value("VPN Network", "hub", self.hub.name)

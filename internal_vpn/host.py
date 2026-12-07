@@ -42,6 +42,8 @@ AGENT_DIR = Path("/opt/internal-vpn")
 UNIT_DIR = Path("/etc/systemd/system")
 UPDATE_SERVICE = """[Unit]
 Description=Apply current internal VPN membership
+# The hub's path unit may start it many times in a burst; a start limit would stop the path unit.
+StartLimitIntervalSec=0
 After=network-online.target wg-quick@ivpn0.service
 Wants=network-online.target
 
@@ -202,10 +204,10 @@ class WireGuard:
         for part in [part.strip() for part in value.split(",") if part.strip()]:
             low, _, high = part.partition("-")
             if not low.isdecimal() or (high and not high.isdecimal()):
-                raise ValueError("Invalid ports")
+                raise ValueError(f"{part!r} is not a port or a range such as 8000-8005")
             low, high = int(low), int(high or low)
             if not 1 <= low <= high <= 65535:
-                raise ValueError("Invalid ports")
+                raise ValueError(f"{part!r} is outside 1-65535 or runs backwards")
             ranges.append((low, high))
         merged = []
         for low, high in sorted(ranges):
@@ -255,10 +257,18 @@ class ControlPlane:
     def get_configuration(self) -> dict:
         return self._call("get_configuration", {})
 
-    def report(self, revision: int, digest: str | None, **extra):
-        """Report the applied digest, or None when applying failed, with the spoke's ping to the hub or
-        the hub's handshakes."""
-        args = {"revision": revision, "success": digest is not None, "digest": digest, **extra}
+    def report(
+        self,
+        revision: int,
+        digest: str | None,
+        hub_ping: dict | None = None,
+        handshakes: dict[str, int] | None = None,
+    ):
+        """Report the applied digest, or None when applying failed. A spoke adds its ping to the hub,
+        the hub its peers' latest handshakes."""
+        args = {"revision": revision, "success": digest is not None, "digest": digest, "hub_ping": hub_ping}
+        if handshakes is not None:
+            args["handshakes"] = handshakes
         self._call("report", {**args, "agent": WireGuard.agent_digest()})
 
     def enroll(self, public_key: str, hub: bool) -> dict:

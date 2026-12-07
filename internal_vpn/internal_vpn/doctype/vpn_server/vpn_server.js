@@ -30,6 +30,8 @@ class VPNServerForm {
 		} else if (enrollment) {
 			frm.set_intro(this.expiry(), "blue");
 			frm.add_custom_button(__("Enrollment Command"), () => this.show_enrollment());
+		} else if (frm.doc.enabled) {
+			this.show_next_step();
 		}
 		if (!frm.is_new() && frm.has_perm("write"))
 			frm.add_custom_button(__("New Enrollment"), () =>
@@ -42,6 +44,17 @@ class VPNServerForm {
 							.then(() => new VPNServerForm(frm).show_enrollment())
 				)
 			);
+	}
+
+	// What a manager does about an enrolled host's problem, on the host itself.
+	show_next_step() {
+		const doc = this.frm.doc;
+		if (doc.status === "Failed")
+			this.frm.set_intro(__("The host could not apply the latest change. On the host, read the agent's log: journalctl -u internal-vpn-update"), "red");
+		else if (["Stale", "Never Reported"].includes(doc.status))
+			this.frm.set_intro(__("The host is not reporting. On the host, check the agent's timer: systemctl status internal-vpn-update.timer"), "orange");
+		else if (doc.agent_outdated)
+			this.frm.set_intro(__("The host runs an older agent. On the host, run: sudo python3 /opt/internal-vpn/host.py upgrade --config /etc/internal-vpn/host.json"), "blue");
 	}
 
 	show_enrollment() {

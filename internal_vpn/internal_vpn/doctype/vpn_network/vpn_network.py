@@ -173,6 +173,8 @@ class VPNNetwork(Document):
 
     def get_server_status(self, server, hub, members, deadline) -> str:
         """A missing report outranks the applied state: the host may have stopped running."""
+        if not server.public_key:
+            return "Not Enrolled"
         if not server.reported_at:
             return "Never Reported" if get_datetime(server.creation) < deadline else "Pending"
         if get_datetime(server.reported_at) < deadline:

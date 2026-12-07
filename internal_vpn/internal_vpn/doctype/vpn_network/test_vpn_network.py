@@ -330,7 +330,9 @@ class TestVPNNetwork(VPNTestCase):
             for (metric, labels), value in values.items()
             if metric == "internal_vpn_servers"
         }
-        self.assertEqual(set(statuses), {"pending", "current", "failed", "stale", "never_reported"})
+        self.assertEqual(
+            set(statuses), {"not_enrolled", "pending", "current", "failed", "stale", "never_reported"}
+        )
         self.assertEqual(sum(statuses.values()), 2)
         self.assertEqual(values[("internal_vpn_hub_revision_lag", ())], self.revision())
         self.assertEqual(values[("internal_vpn_hub_apply_success", ())], 0)
