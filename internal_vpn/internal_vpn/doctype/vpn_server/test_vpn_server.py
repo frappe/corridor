@@ -175,6 +175,13 @@ class TestVPNServer(VPNTestCase):
         server = self.new_server(label="hub-2")
         command = self.enrollment(server.name)["command"]
         self.assertTrue(command.endswith(f" --hub-wake {VPNNetwork.get_wake_path()}"))
+        # The hub calls its own bench over loopback, so it needs no host_name.
+        with patch.dict(frappe.conf, {"host_name": None, "webserver_port": 8123}):
+            command = self.enrollment(server.name)["command"]
+        self.assertIn(f"-H 'Host: {frappe.local.site}' \"http://127.0.0.1:8123/api/method/", command)
+        self.assertIn(
+            f"enroll --url http://127.0.0.1:8123 --server {server.name} --site {frappe.local.site}", command
+        )
         self.assertEqual(frappe.db.get_value("VPN Server", server.name, "status"), "Not Enrolled")
         with self.assertRaises(frappe.ValidationError):
             self.call(server.user, "VPN Server", server.name, "enroll", public_key=key(7))

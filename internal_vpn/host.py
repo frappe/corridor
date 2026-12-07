@@ -235,22 +235,27 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 class ControlPlane:
-    """Calls this host's own VPN Server methods over HTTPS, without proxies or redirects."""
+    """Calls this host's own VPN Server methods over HTTPS, without proxies or redirects. The hub, which
+    runs the app's bench, calls it over loopback HTTP instead, naming the site in the Host header."""
 
     def __init__(self, config: dict):
         url = urlsplit(config["url"])
+        loopback = url.scheme == "http" and url.hostname in ("127.0.0.1", "::1")
         if (
-            url.scheme != "https"
+            (url.scheme != "https" and not loopback)
             or not url.hostname
             or url.username
             or url.password
             or url.query
             or url.fragment
         ):
-            raise ValueError("Control plane requires HTTPS")
+            raise ValueError("Control plane requires HTTPS, or HTTP on this host's loopback")
+        site = config.get("site")
+        if loopback and not (isinstance(site, str) and re.fullmatch(r"[A-Za-z0-9.-]{1,253}", site)):
+            raise ValueError("Loopback requires the site's name")
         self.url = config["url"].rstrip("/") + "/api/method/run_doc_method"
         self.name = config["name"]
-        self.token = config["token"]
+        self.headers = {"Authorization": "token " + config["token"], **({"Host": site} if loopback else {})}
         context = ssl.create_default_context(cafile=config.get("ca_file"))
         self.opener = build_opener(ProxyHandler({}), NoRedirect(), HTTPSHandler(context=context))
 
@@ -263,12 +268,15 @@ class ControlPlane:
         digest: str | None,
         hub_ping: dict | None = None,
         handshakes: dict[str, int] | None = None,
+        wake: bool | None = None,
     ):
-        """Report the applied digest, or None when applying failed. A spoke adds its ping to the hub,
-        the hub its peers' latest handshakes."""
+        """Report the applied digest, or None when applying failed. A spoke adds its ping to the hub;
+        the hub its peers' latest handshakes and whether it sees the app's wake file."""
         args = {"revision": revision, "success": digest is not None, "digest": digest, "hub_ping": hub_ping}
         if handshakes is not None:
             args["handshakes"] = handshakes
+        if wake is not None:
+            args["wake"] = wake
         self._call("report", {**args, "agent": WireGuard.agent_digest()})
 
     def enroll(self, public_key: str, hub: bool) -> dict:
@@ -277,7 +285,7 @@ class ControlPlane:
     def fetch_agent(self) -> bytes:
         """This app's host.py, refused unless it is Python."""
         query = urlencode({"dt": "VPN Server", "dn": self.name, "method": "agent"})
-        request = Request(f"{self.url}?{query}", headers={"Authorization": "token " + self.token})
+        request = Request(f"{self.url}?{query}", headers=self.headers)
         with self.opener.open(request, timeout=15) as response:
             raw = response.read(MAX_RESPONSE_BYTES + 1)
         if len(raw) > MAX_RESPONSE_BYTES:
@@ -287,7 +295,7 @@ class ControlPlane:
 
     def _call(self, method: str, args: dict):
         body = json.dumps({"dt": "VPN Server", "dn": self.name, "method": method, "args": args}).encode()
-        headers = {"Authorization": "token " + self.token, "Content-Type": "application/json"}
+        headers = {**self.headers, "Content-Type": "application/json"}
         with self.opener.open(Request(self.url, data=body, headers=headers), timeout=15) as response:
             raw = response.read(MAX_RESPONSE_BYTES + 1)
         if len(raw) > MAX_RESPONSE_BYTES:
@@ -313,7 +321,8 @@ class Host:
 
         def report(revision, digest):
             if hub:
-                control_plane.report(revision, digest, handshakes=self.read_handshakes() if digest else None)
+                handshakes = self.read_handshakes() if digest else None
+                control_plane.report(revision, digest, handshakes=handshakes, wake=self.woken() is not None)
             else:
                 control_plane.report(revision, digest, hub_ping=self.hub_ping() if digest else None)
 
@@ -561,16 +570,25 @@ class Installer:
         self.stage = "preflight"
 
     def enroll(
-        self, url: str, name: str, token: str, ca_file: str | None = None, wake: str | None = None
+        self,
+        url: str,
+        name: str,
+        token: str,
+        ca_file: str | None = None,
+        wake: str | None = None,
+        site: str | None = None,
     ) -> dict:
-        """With `wake`, as the network's hub: it listens on HUB_PORT, and the app wakes its agent."""
+        """With `wake`, as the network's hub: it listens on HUB_PORT, the app wakes its agent, and the
+        agent calls the bench on this machine by `site`."""
         interface = self.wireguard.interface
         tunnel, config = WIREGUARD_DIR / f"{interface}.conf", CONFIG_DIR / "host.json"
         if tunnel.exists() or config.exists():
             raise ValueError("This host is already enrolled")
         if wake is not None:
             self.validate_wake(wake)
-        control_plane = ControlPlane({"url": url, "name": name, "token": token, "ca_file": ca_file})
+        control_plane = ControlPlane(
+            {"url": url, "name": name, "token": token, "ca_file": ca_file, "site": site}
+        )
         self.stage = "keys"
         private_key = self.wireguard.execute(WG, "genkey").stdout.strip()
         public_key = self.wireguard.execute(WG, "pubkey", input=private_key + "\n").stdout.strip()
@@ -598,7 +616,9 @@ class Installer:
         }
         if wake:
             host["wake"] = wake
-        else:
+        if site:
+            host["site"] = site
+        if not wake:
             host["hub_public_key"] = WireGuard.validate_public_key(result["hub_public_key"])
         if ca_file:
             host["ca_file"] = ca_file
@@ -683,6 +703,7 @@ def main():
     enroll.add_argument("--server", required=True)
     enroll.add_argument("--ca-file")
     enroll.add_argument("--hub-wake", help="enroll as the hub; the app writes this file after each change")
+    enroll.add_argument("--site", help="the site's name, when --url is this host's loopback")
     args = parser.parse_args()
 
     worker = None
@@ -695,7 +716,7 @@ def main():
             token = sys.stdin.readline().strip()
             if not token:
                 raise ValueError("Pipe the enrollment token on stdin")
-            result = worker.enroll(args.url, args.server, token, args.ca_file, args.hub_wake)
+            result = worker.enroll(args.url, args.server, token, args.ca_file, args.hub_wake, args.site)
         else:
             metadata = args.config.stat()
             if metadata.st_uid != 0 or metadata.st_mode & 0o077:

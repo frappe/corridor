@@ -53,6 +53,13 @@ class VPNServerForm {
 			this.frm.set_intro(__("The host could not apply the latest change. On the host, read the agent's log: journalctl -u internal-vpn-update"), "red");
 		else if (["Stale", "Never Reported"].includes(doc.status))
 			this.frm.set_intro(__("The host is not reporting. On the host, check the agent's timer: systemctl status internal-vpn-update.timer"), "orange");
+		else if (doc.wake_missing)
+			this.frm.set_intro(
+				__("The hub's agent cannot see the app's wake file, so changes reach the hub only on its one-minute timer. On the hub, set \"wake\" in /etc/internal-vpn/host.json to {0} and run: sudo python3 /opt/internal-vpn/host.py units --config /etc/internal-vpn/host.json", [
+					frappe.utils.escape_html(doc.__onload?.wake || ""),
+				]),
+				"orange"
+			);
 		else if (doc.agent_outdated)
 			this.frm.set_intro(__("The host runs an older agent. On the host, run: sudo python3 /opt/internal-vpn/host.py upgrade --config /etc/internal-vpn/host.json"), "blue");
 	}

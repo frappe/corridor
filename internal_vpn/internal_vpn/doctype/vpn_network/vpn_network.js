@@ -15,9 +15,11 @@ class VPNNetworkForm {
 		if (!frm.doc.subnet) frm.set_intro(__("Set the subnet before adding servers and devices."), "orange");
 		else if (!frm.doc.hub) frm.set_intro(__("Set the hub before hosts and devices can connect."), "orange");
 		else
-			frappe.db.get_value("VPN Server", frm.doc.hub, "status").then(({ message }) => {
+			frappe.db.get_value("VPN Server", frm.doc.hub, ["status", "wake_missing"]).then(({ message }) => {
 				if (["Failed", "Stale"].includes(message?.status))
 					frm.set_intro(__("The hub is {0}. See the VPN Server list.", [__(message.status)]), "red");
+				else if (message?.wake_missing)
+					frm.set_intro(__("Changes reach the hub only on its one-minute timer: its agent cannot see the app's wake file. See the hub's VPN Server."), "orange");
 			});
 		frm.set_query("hub", () => ({ filters: { enabled: 1 } }));
 

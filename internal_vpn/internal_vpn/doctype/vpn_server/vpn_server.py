@@ -7,7 +7,7 @@ import frappe
 from frappe import _
 from frappe.permissions import ALL_USER_ROLE, GUEST_ROLE
 from frappe.share import add_docshare
-from frappe.utils import add_to_date, get_datetime, get_url, now_datetime
+from frappe.utils import add_to_date, cint, get_datetime, get_url, now_datetime
 
 import internal_vpn.host
 from internal_vpn.host import MAX_PEERS, WireGuard
@@ -42,6 +42,7 @@ class VPNServer(VPNMember):
         reported_revision: DF.Int
         status: DF.Literal["Not Enrolled", "Pending", "Current", "Failed", "Stale", "Never Reported"]
         user: DF.Link | None
+        wake_missing: DF.Check
     # end: auto-generated types
 
     system_fields = (
@@ -56,6 +57,7 @@ class VPNServer(VPNMember):
         "enroll_before",
         "hub_rtt_ms",
         "hub_unreachable",
+        "wake_missing",
     )
 
     def before_insert(self):
@@ -97,38 +99,51 @@ class VPNServer(VPNMember):
         self.issue_token()
 
     def onload(self):
+        if self.wake_missing:
+            self.set_onload("wake", str(VPNNetwork.get_wake_path()))
         if self.public_key or not self.has_permission("write") or not self.has_dedicated_user:
             return
         if not self.enroll_before or now_datetime() > get_datetime(self.enroll_before):
             self.set_onload("enrollment", {"expired": True})
             return
-        enrollment = {"expired": False, "expires": self.enroll_before}
+        # Until the network has a hub, a server enrolls as the hub, on this site's own machine.
+        hub = not frappe.db.get_single_value("VPN Network", "hub")
+        enrollment = {"expired": False, "expires": self.enroll_before, "hub": hub}
         # Not the request's host: managers may work at the hub's VPN address, which a new host cannot reach.
-        url = get_url(allow_header_override=False).rstrip("/")
-        if urlsplit(url).scheme != "https":
+        url = self.get_hub_url() if hub else get_url(allow_header_override=False).rstrip("/")
+        if not hub and urlsplit(url).scheme != "https":
             enrollment["error"] = _(
                 "The enrollment command needs this site's HTTPS address, but it is {0}. "
                 "Set host_name in the site config, for example https://vpn.example.com."
             ).format(url)
-            self.set_onload("enrollment", enrollment)
-            return
+        else:
+            enrollment["command"] = self.get_enrollment_command(url, hub)
+        self.set_onload("enrollment", enrollment)
+
+    @staticmethod
+    def get_hub_url() -> str:
+        """The hub's agent calls this bench on its own machine, with no DNS, proxy or certificate in the
+        way. Pilot writes the bench's port as webserver_port."""
+        return f"http://127.0.0.1:{cint(frappe.conf.get('webserver_port')) or 8000}"
+
+    def get_enrollment_command(self, url: str, hub: bool) -> str:
         user = frappe.get_doc("User", self.user)
         token = f"{user.api_key}:{user.get_password('api_secret')}"
         agent = f"{url}/api/method/run_doc_method?" + urlencode(
             {"dt": self.doctype, "dn": self.name, "method": "agent"}
         )
+        site = shlex.quote(frappe.local.site)
+        host = f" -H {shlex.quote('Host: ' + frappe.local.site)}" if hub else ""
         # The token goes through stdin, so it stays out of process lists and sudo's log.
         command = (
             f"printf 'Authorization: token %s\\n' '{token}' | "
-            f'curl -fsS --connect-timeout 10 --max-time 60 -H @- "{agent}" -o /tmp/ivpn-host.py && '
+            f'curl -fsS --connect-timeout 10 --max-time 60 -H @-{host} "{agent}" -o /tmp/ivpn-host.py && '
             f"printf '%s\\n' '{token}' | "
             f"sudo python3 /tmp/ivpn-host.py enroll --url {url} --server {self.name}"
         )
-        # Until the network has a hub, a server enrolls as the hub, on this site's own machine.
-        enrollment["hub"] = not frappe.db.get_single_value("VPN Network", "hub")
-        if enrollment["hub"]:
-            command += f" --hub-wake {shlex.quote(str(VPNNetwork.get_wake_path()))}"
-        self.set_onload("enrollment", {**enrollment, "command": command})
+        if hub:
+            command += f" --site {site} --hub-wake {shlex.quote(str(VPNNetwork.get_wake_path()))}"
+        return command
 
     def create_host_user(self) -> str:
         """A dedicated user with only the VPN Host role, which has no Desk access."""
@@ -227,6 +242,7 @@ class VPNServer(VPNMember):
         digest: str | None = None,
         hub_ping: dict | None = None,
         handshakes: dict | None = None,
+        wake: bool | None = None,
     ) -> dict:
         """Record applied state. Status compares its digest with current membership. The hub also sends
         its peers' latest handshakes."""
@@ -238,11 +254,15 @@ class VPNServer(VPNMember):
         if hub_ping is not None and not self.is_hub_ping(hub_ping):
             frappe.throw(_("Expected the ping to the hub: reachable, and the round trip in milliseconds"))
         network = self.load_locked()
-        if handshakes is not None and (self.name != network.hub or not self.is_handshakes(handshakes)):
+        if (handshakes is not None or wake is not None) and self.name != network.hub:
+            frappe.throw(_("Only the hub reports handshakes and its wake file"))
+        if handshakes is not None and not self.is_handshakes(handshakes):
             frappe.throw(_("Expected the hub's latest handshake per peer key, in Unix seconds"))
         self.record_report(network, revision, digest if success else None, agent, hub_ping)
         if handshakes:
             network.record_handshakes(handshakes)
+        if wake is not None and bool(self.wake_missing) == wake:
+            self.db_set("wake_missing", not wake, update_modified=False)
         return {"accepted": True}
 
     @staticmethod

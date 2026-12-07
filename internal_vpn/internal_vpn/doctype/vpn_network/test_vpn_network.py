@@ -247,12 +247,13 @@ class TestVPNNetwork(VPNTestCase):
         self.assertIsNone(frappe.db.get_value("VPN Server", atlas.name, "last_handshake"))
         self.assertEqual(report(now + 30), first)
         self.assertGreater(report(now + 120), first)
-        for actor, name, handshakes in (
-            (SPOKE, atlas.name, {key(3): now}),
-            (HUB, self.hub.name, {key(3): "now"}),
-            (HUB, self.hub.name, {key(3): -1}),
+        for actor, name, extra in (
+            (SPOKE, atlas.name, {"handshakes": {key(3): now}}),
+            (SPOKE, atlas.name, {"wake": True}),
+            (HUB, self.hub.name, {"handshakes": {key(3): "now"}}),
+            (HUB, self.hub.name, {"handshakes": {key(3): -1}}),
         ):
-            with self.subTest(actor=actor, handshakes=handshakes), self.assertRaises(frappe.ValidationError):
+            with self.subTest(actor=actor, extra=extra), self.assertRaises(frappe.ValidationError):
                 self.call(
                     actor,
                     "VPN Server",
@@ -261,8 +262,14 @@ class TestVPNNetwork(VPNTestCase):
                     revision=self.revision(),
                     success=False,
                     agent=WireGuard.agent_digest(),
-                    handshakes=handshakes,
+                    **extra,
                 )
+
+    def test_the_hub_reports_whether_it_sees_the_wake_file(self):
+        for wake, missing in ((False, 1), (True, 0)):
+            with self.subTest(wake=wake):
+                self.report_hub(wake=wake)
+                self.assertEqual(frappe.db.get_value("VPN Server", self.hub.name, "wake_missing"), missing)
 
     def test_telemetry_needs_a_credential_from_its_source(self):
         datum = {

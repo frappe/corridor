@@ -288,7 +288,7 @@ class UpdateTests(unittest.TestCase):
         with self.assertRaises(OSError):
             self.update(apply=OSError)
         self.assertEqual(json.loads((self.state / "revision.json").read_text())["revision"], 3)
-        self.reported.assert_called_once_with(3, None, handshakes=None)
+        self.reported.assert_called_once_with(3, None, handshakes=None, wake=False)
 
     def test_unavailable_control_plane_does_not_apply_cached_membership(self):
         with (
@@ -303,7 +303,9 @@ class UpdateTests(unittest.TestCase):
         with self.assertRaises(OSError):
             self.update(report=OSError("report unreachable"))
         self.applied.assert_called_once_with(SNAPSHOT)
-        self.reported.assert_called_once_with(3, WireGuard.digest(SNAPSHOT), handshakes={key(2): 1700000000})
+        self.reported.assert_called_once_with(
+            3, WireGuard.digest(SNAPSHOT), handshakes={key(2): 1700000000}, wake=False
+        )
 
     def test_spokes_report_a_ping_to_the_hub(self):
         self.host = Host(
@@ -344,7 +346,8 @@ class UpdateTests(unittest.TestCase):
 
     def test_a_wake_during_a_run_runs_it_again(self):
         """systemd drops a wake that comes while the agent runs."""
-        wakes = iter([1, 2, 2, 2])
+        # Each run reads the wake file before, in its report, and after: it changed during the first.
+        wakes = iter([1, 1, 2, 2, 2, 2])
         with patch.object(Host, "woken", side_effect=lambda: next(wakes)):
             self.update()
         self.assertEqual(self.applied.call_count, 2)
@@ -363,6 +366,33 @@ class UpdateTests(unittest.TestCase):
                 ControlPlane(dict(CONFIG, url=url))
         with self.assertRaises(ValueError):
             NoRedirect().redirect_request(None, None, 302, "redirect", {}, "https://other.example")
+
+    def test_the_hub_calls_its_bench_over_loopback_by_site_name(self):
+        for url, site in (
+            ("http://127.0.0.1:8000", None),
+            ("http://127.0.0.1:8000", "vpn example"),
+            ("http://10.0.0.1:8000", "vpn.example"),
+        ):
+            with self.subTest(url=url, site=site), self.assertRaises(ValueError):
+                ControlPlane(dict(CONFIG, url=url, site=site))
+        control_plane = ControlPlane(dict(CONFIG, url="http://127.0.0.1:8000", site="vpn.example"))
+        response = io.BytesIO(json.dumps({"message": {}}).encode())
+        with patch.object(control_plane.opener, "open", return_value=response) as opened:
+            control_plane.get_configuration()
+        request = opened.call_args.args[0]
+        self.assertEqual(request.full_url, "http://127.0.0.1:8000/api/method/run_doc_method")
+        self.assertEqual(request.get_header("Host"), "vpn.example")
+        self.assertEqual(request.get_header("Authorization"), "token never-print-me")
+
+    def test_the_hub_reports_whether_it_sees_the_wake_file(self):
+        wake = self.state / "wake"
+        self.host = Host(dict(CONFIG, wake=str(wake)))
+        for exists in (False, True):
+            if exists:
+                wake.write_text("1")
+            with self.subTest(exists=exists):
+                self.update()
+                self.assertEqual(self.reported.call_args.kwargs["wake"], exists)
 
     def test_cli_failure_reports_stage_without_exception_details(self):
         config = self.state / "host.json"
@@ -506,7 +536,9 @@ class InstallerTests(unittest.TestCase):
             ):
                 if called:
                     main()
-                    enroll.assert_called_once_with("https://vpn.example", "server-7", "key:once", None, None)
+                    enroll.assert_called_once_with(
+                        "https://vpn.example", "server-7", "key:once", None, None, None
+                    )
                 else:
                     with self.assertRaises(SystemExit):
                         main()
@@ -538,11 +570,14 @@ class InstallerTests(unittest.TestCase):
         wake = "/home/frappe/bench/sites/vpn.example/internal_vpn/wake"
         response = {k: v for k, v in self.response.items() if k != "hub_public_key"}
         with patch.object(ControlPlane, "enroll", return_value=response) as enroll:
-            Installer().enroll("https://vpn.example", "hub-1", "key:once", wake=wake)
+            Installer().enroll("http://127.0.0.1:8000", "hub-1", "key:once", wake=wake, site="vpn.example")
         enroll.assert_called_once_with(key(5), hub=True)
         self.assertIn("ListenPort = 51820\n", (self.paths["wireguard"] / "ivpn0.conf").read_text())
         config = json.loads((self.paths["config"] / "host.json").read_text())
-        self.assertEqual((config["topology"], config["wake"]), ("hub", wake))
+        self.assertEqual(
+            (config["topology"], config["wake"], config["site"], config["url"]),
+            ("hub", wake, "vpn.example", "http://127.0.0.1:8000"),
+        )
         self.assertNotIn("hub_public_key", config)
         service = (self.paths["units"] / "internal-vpn-update.service").read_text()
         self.assertIn(

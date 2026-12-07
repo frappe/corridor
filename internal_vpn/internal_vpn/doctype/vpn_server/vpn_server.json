@@ -20,7 +20,8 @@
     "apply_success",
     "reported_at",
     "reported_digest",
-    "agent_outdated"
+    "agent_outdated",
+    "wake_missing"
   ],
   "fields": [
     {
@@ -138,6 +139,14 @@
       "in_list_view": 1,
       "in_standard_filter": 1,
       "description": "The host runs a different host.py than this app. Upgrade it as the host guide describes."
+    },
+    {
+      "fieldname": "wake_missing",
+      "label": "Wake File Missing",
+      "fieldtype": "Check",
+      "read_only": 1,
+      "depends_on": "wake_missing",
+      "description": "The hub's agent cannot see the file the app writes after each change, so changes reach the hub only on its one-minute timer."
     }
   ],
   "permissions": [
