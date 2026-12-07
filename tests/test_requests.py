@@ -17,6 +17,7 @@ from werkzeug.test import Client
 from werkzeug.wrappers import Response
 
 from internal_vpn.host import WireGuard
+from internal_vpn.internal_vpn.checklist import ENTRANCE_SEEN
 from internal_vpn.internal_vpn.doctype.vpn_network.test_vpn_network import (
     ENGINEER,
     HUB,
@@ -155,7 +156,9 @@ class MembershipTests(VPNRequests, unittest.TestCase):
         self.assertEqual(status(manager, **public), 403)
         self.assertEqual(status(manager, **public, **{"X-Forwarded-For": "100.100.64.9"}), 403)
         self.assertEqual(status(manager), 403)
+        frappe.cache.delete_value(ENTRANCE_SEEN)
         self.assertEqual(status(manager, **vpn), 200)
+        self.assertTrue(frappe.cache.get_value(ENTRANCE_SEEN))  # the setup checklist's entrance step
         realtime = "/api/method/frappe.realtime.get_user_info"
         with self.http(use_cookies=False) as client:
             with client.get(realtime, headers={**manager, **public}) as response:

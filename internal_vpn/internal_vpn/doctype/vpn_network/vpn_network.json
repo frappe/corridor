@@ -5,6 +5,9 @@
   "issingle": 1,
   "engine": "InnoDB",
   "field_order": [
+    "setup_section",
+    "setup",
+    "settings_section",
     "subnet",
     "hub",
     "hub_endpoint",
@@ -19,6 +22,21 @@
     "retired_addresses"
   ],
   "fields": [
+    {
+      "fieldname": "setup_section",
+      "label": "Setup",
+      "fieldtype": "Section Break",
+      "collapsible": 1
+    },
+    {
+      "fieldname": "setup",
+      "fieldtype": "HTML"
+    },
+    {
+      "fieldname": "settings_section",
+      "label": "Network",
+      "fieldtype": "Section Break"
+    },
     {
       "fieldname": "subnet",
       "label": "Subnet",

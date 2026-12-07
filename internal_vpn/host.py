@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from string import Template
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
 
@@ -32,6 +33,7 @@ RULE_FIELDS = {"source", "destination", "ports"}
 ACCESS_TABLE = "inet internal_vpn_access"
 # Absolute paths, so the agent never depends on PATH.
 WG, NFT, SYSTEMCTL, PYTHON = "/usr/bin/wg", "/usr/sbin/nft", "/usr/bin/systemctl", "/usr/bin/python3"
+IP, SYSCTL = "/usr/sbin/ip", "/usr/sbin/sysctl"
 HUB_PORT = 51820
 MAX_PEERS = 10000
 # Peers per `wg set` call, so a full hub fits in a few calls well under the kernel's argument limit.
@@ -40,6 +42,7 @@ WIREGUARD_DIR = Path("/etc/wireguard")
 CONFIG_DIR = Path("/etc/internal-vpn")
 AGENT_DIR = Path("/opt/internal-vpn")
 UNIT_DIR = Path("/etc/systemd/system")
+SYSCTL_DIR = Path("/etc/sysctl.d")
 UPDATE_SERVICE = """[Unit]
 Description=Apply current internal VPN membership
 # The hub's path unit may start it many times in a burst; a start limit would stop the path unit.
@@ -96,6 +99,58 @@ Unit=internal-vpn-update.service
 [Install]
 WantedBy=paths.target
 """
+# The hub routes between members and sends no redirects.
+HUB_SYSCTL = (
+    "net.ipv4.ip_forward=1\nnet.ipv4.conf.all.send_redirects=0\nnet.ipv4.conf.default.send_redirects=0\n"
+)
+# Members may ping the hub and reach Desk on port 80, but no other hub service. Loading it again resets
+# both tables; the access table stays closed until the agent's first run.
+HUB_FIREWALL = Template("""table inet internal_vpn
+delete table inet internal_vpn
+table inet internal_vpn {
+    # The hub routes. VPN members may ping it and reach Desk on port 80, but no other hub service.
+    chain input {
+        type filter hook input priority 0; policy accept;
+        iifname "$interface" ct state established,related accept
+        iifname "$interface" icmp type echo-request accept
+        iifname "$interface" tcp dport 80 accept
+        iifname "$interface" counter drop
+    }
+
+    chain forward {
+        type filter hook forward priority 0; policy accept;
+        iifname "$interface" oifname "$interface" ip saddr $subnet ip daddr $subnet accept
+        iifname "$interface" counter drop
+        oifname "$interface" counter drop
+    }
+}
+
+# Closed until the agent's first run replaces it with current rules.
+table inet internal_vpn_access
+delete table inet internal_vpn_access
+table inet internal_vpn_access {
+    chain forward {
+        type filter hook forward priority 10; policy accept;
+        iifname "$interface" oifname "$interface" ct state established,related accept
+        iifname "$interface" oifname "$interface" counter drop
+    }
+}
+""")
+HUB_FIREWALL_UNIT = Template("""[Unit]
+Description=Load the internal VPN hub firewall
+Before=wg-quick@$interface.service
+After=nftables.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/internal-vpn/hub.nft
+
+[Install]
+WantedBy=multi-user.target
+# The tunnel does not start without the firewall.
+RequiredBy=wg-quick@$interface.service
+""")
 # About 140 bytes per hub peer, so the response cap leaves room for MAX_PEERS.
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 
@@ -279,8 +334,11 @@ class ControlPlane:
             args["wake"] = wake
         self._call("report", {**args, "agent": WireGuard.agent_digest()})
 
-    def enroll(self, public_key: str, hub: bool) -> dict:
-        return self._call("enroll", {"public_key": public_key, "hub": hub})
+    def enroll(self, public_key: str, hub: bool, addresses: list[str] | None = None) -> dict:
+        args = {"public_key": public_key, "hub": hub}
+        if addresses is not None:
+            args["addresses"] = addresses
+        return self._call("enroll", args)
 
     def fetch_agent(self) -> bytes:
         """This app's host.py, refused unless it is Python."""
@@ -593,7 +651,8 @@ class Installer:
         private_key = self.wireguard.execute(WG, "genkey").stdout.strip()
         public_key = self.wireguard.execute(WG, "pubkey", input=private_key + "\n").stdout.strip()
         self.stage = "enroll"
-        result = control_plane.enroll(public_key, hub=wake is not None)
+        addresses = self.public_addresses() if wake else None
+        result = control_plane.enroll(public_key, hub=wake is not None, addresses=addresses)
         subnet = WireGuard.parse_subnet(result["subnet"])
         address = WireGuard.parse_address(result["address"], subnet)
         self.stage = "files"
@@ -624,10 +683,38 @@ class Installer:
             host["ca_file"] = ca_file
         self.write(config, json.dumps(host, indent=2) + "\n", 0o600)
         self.write(AGENT_DIR / "host.py", Path(__file__).read_text(), 0o644)
+        if wake:
+            self.install_hub_system(interface, subnet)
         self.stage = "start"
         self.wireguard.execute(SYSTEMCTL, "enable", "--now", f"wg-quick@{interface}", timeout=60)
         self.install_units(host)
         return {"name": name, "address": str(address), "enrolled": True}
+
+    def install_hub_system(self, interface: str, subnet: ipaddress.IPv4Network):
+        """Forwarding, and the firewall, which loads before the tunnel so it never runs open."""
+        self.stage = "system"
+        settings = SYSCTL_DIR / "90-internal-vpn.conf"
+        self.write(settings, HUB_SYSCTL, 0o644)
+        self.wireguard.execute(SYSCTL, "-p", str(settings), timeout=30)
+        self.write(CONFIG_DIR / "hub.nft", HUB_FIREWALL.substitute(interface=interface, subnet=subnet), 0o600)
+        unit = HUB_FIREWALL_UNIT.substitute(interface=interface)
+        self.write(UNIT_DIR / "internal-vpn-firewall.service", unit, 0o644)
+        self.wireguard.execute(SYSTEMCTL, "daemon-reload", timeout=60)
+        self.wireguard.execute(SYSTEMCTL, "enable", "--now", "internal-vpn-firewall.service", timeout=60)
+
+    def public_addresses(self) -> list[str]:
+        """The public source addresses of this host's default routes, offered as the hub endpoint.
+        A manager confirms one: behind NAT or a floating address only they know the right one."""
+        found = []
+        for target in ("192.0.2.1", "2001:db8::1"):
+            result = self.wireguard.execute(IP, "-j", "route", "get", target, check=False, timeout=5)
+            try:
+                address = ipaddress.ip_address(json.loads(result.stdout)[0]["prefsrc"])
+            except (ValueError, KeyError, IndexError, TypeError):
+                continue
+            if address.is_global:
+                found.append(str(address))
+        return found
 
     def install_units(self, config: dict):
         """Write this agent's units for the host and (re)start them. Upgrade runs it from the new agent,

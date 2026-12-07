@@ -82,6 +82,11 @@ class VPNNetwork(Document):
             self.hub_digest = None
             self.wake_hub()
 
+    def onload(self):
+        from internal_vpn.internal_vpn.checklist import SetupChecklist
+
+        self.set_onload("setup", SetupChecklist(self).get_steps())
+
     def on_update(self):
         if self.has_value_changed("revision") or self.has_value_changed("stale_minutes"):
             self.refresh_statuses()

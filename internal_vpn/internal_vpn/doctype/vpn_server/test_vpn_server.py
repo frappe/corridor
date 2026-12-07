@@ -185,7 +185,19 @@ class TestVPNServer(VPNTestCase):
         self.assertEqual(frappe.db.get_value("VPN Server", server.name, "status"), "Not Enrolled")
         with self.assertRaises(frappe.ValidationError):
             self.call(server.user, "VPN Server", server.name, "enroll", public_key=key(7))
-        result = self.call(server.user, "VPN Server", server.name, "enroll", public_key=key(7), hub=True)
+        with self.assertRaises(frappe.ValidationError):
+            self.call(
+                server.user, "VPN Server", server.name, "enroll", public_key=key(7), hub=True, addresses=["x"]
+            )
+        result = self.call(
+            server.user,
+            "VPN Server",
+            server.name,
+            "enroll",
+            public_key=key(7),
+            hub=True,
+            addresses=["203.0.113.10"],
+        )
         self.assertEqual(set(result), {"subnet", "address", "token"})
         # No hub computes statuses yet, so enrollment sets it.
         self.assertEqual(frappe.db.get_value("VPN Server", server.name, "status"), "Pending")

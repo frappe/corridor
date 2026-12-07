@@ -229,6 +229,25 @@ class TestVPNNetwork(VPNTestCase):
         self.assertIn("VPN Engineer", frappe.get_roles(email))
         self.assertTrue(self.device(key(4), actor=email).name)
 
+    def test_the_setup_checklist_follows_the_network(self):
+        from internal_vpn.internal_vpn.checklist import HUB_ADDRESSES, SetupChecklist
+
+        def steps():
+            return {step["key"]: step for step in SetupChecklist(frappe.get_doc("VPN Network")).get_steps()}
+
+        ready = steps()
+        self.assertTrue(ready["subnet"]["done"] and ready["hub"]["done"])
+        self.assertFalse(ready["spoke"]["done"] or ready["guests"]["done"])
+        self.assertIn(f"listen {self.hub.address}:80;", ready["entrance"]["file"])
+
+        # Before a hub is set, the server that enrolled as the hub, with its agent's addresses.
+        frappe.db.set_single_value("VPN Network", "hub", None)
+        frappe.cache.set_value(HUB_ADDRESSES.format(self.hub.name), ["203.0.113.10", "2001:db8::10"])
+        candidate = steps()["hub"]
+        self.assertFalse(candidate["done"])
+        self.assertEqual(candidate["server"], self.hub.name)
+        self.assertEqual(candidate["endpoints"], ["203.0.113.10:51820", "[2001:db8::10]:51820"])
+
     def test_changes_wake_the_hub(self):
         self.device()
         self.assertEqual(self.wakeup.call_count, 1)

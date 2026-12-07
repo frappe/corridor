@@ -24,9 +24,10 @@ Engineer devices --WireGuard--> Hub --WireGuard--> Servers (Central, Atlas, Carg
 | `internal_vpn/internal_vpn/doctype/vpn_access` | Grants one engineer's devices access to one server, optionally limited to ports |
 | `internal_vpn/internal_vpn/notification` | **VPN Server Health** tells managers when a server turns Failed or Stale and when it recovers. **VPN Device Registered** tells them about every new device |
 | `internal_vpn/internal_vpn/request_check.py` | Runs before every request: guests reach only sign-in, and VPN-only staff reach the site only over the VPN |
+| `internal_vpn/internal_vpn/checklist.py` | The setup checklist on VPN Network, with the VPN Desk entrance file filled in |
 | `internal_vpn/internal_vpn/telemetry.py` | Optional: the hub sends VPN health to Datum every 5 minutes |
 | `internal_vpn/host.py` | Host agent on the hub and every spoke: `enroll`, `update`, `upgrade`. Runs as root from systemd units it installs. Standard library only |
-| `deploy/` | Hub firewall and its unit, the VPN Desk entrance for nginx, and the [host guide](deploy/README.md) |
+| `deploy/` | The VPN Desk entrance for nginx, and the [host guide](deploy/README.md) |
 
 ## Roles
 

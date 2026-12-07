@@ -1,3 +1,4 @@
+import ipaddress
 import re
 import shlex
 from pathlib import Path
@@ -11,6 +12,7 @@ from frappe.utils import add_to_date, cint, get_datetime, get_url, now_datetime
 
 import internal_vpn.host
 from internal_vpn.host import MAX_PEERS, WireGuard
+from internal_vpn.internal_vpn.checklist import HUB_ADDRESSES
 from internal_vpn.internal_vpn.doctype.vpn_network.vpn_network import VPNMember, VPNNetwork
 
 ENROLL_MINUTES = 30
@@ -178,7 +180,7 @@ class VPNServer(VPNMember):
         return f"{user.api_key}:{secret}"
 
     @frappe.whitelist(methods=["POST"])
-    def enroll(self, public_key: str, hub: bool = False) -> dict:
+    def enroll(self, public_key: str, hub: bool = False, addresses: list[str] | None = None) -> dict:
         """Accept the host's public key once, before the window closes, and replace its token. The first
         server enrolls as the hub; a manager then sets it as the network's hub."""
         self.check_permission("agent")
@@ -195,12 +197,21 @@ class VPNServer(VPNMember):
         self.save(ignore_permissions=True)
         if hub:  # no hub to compute statuses yet
             self.db_set("status", "Pending", update_modified=False)
+            self.keep_hub_addresses(addresses or [])
         result = {"subnet": network.subnet, "address": self.address, "token": self.issue_token()}
         if not hub:
             result["hub_public_key"] = frappe.db.get_value(
                 "VPN Server", network.hub, "public_key", for_update=True
             )
         return result
+
+    def keep_hub_addresses(self, addresses: list[str]):
+        """The public addresses the hub's agent found, for the setup checklist to offer as its endpoint."""
+        try:
+            addresses = [str(ipaddress.ip_address(address)) for address in addresses[:4]]
+        except (TypeError, ValueError):
+            frappe.throw(_("Expected the hub's public addresses"))
+        frappe.cache.set_value(HUB_ADDRESSES.format(self.name), addresses, expires_in_sec=7 * 24 * 3600)
 
     @frappe.whitelist(methods=["GET"])
     def agent(self):

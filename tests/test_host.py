@@ -455,12 +455,13 @@ class InstallerTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
-        self.paths = {name: root / name for name in ("wireguard", "config", "agent", "units")}
+        self.paths = {name: root / name for name in ("wireguard", "config", "agent", "units", "sysctl")}
         for name, attribute in (
             ("wireguard", "WIREGUARD_DIR"),
             ("config", "CONFIG_DIR"),
             ("agent", "AGENT_DIR"),
             ("units", "UNIT_DIR"),
+            ("sysctl", "SYSCTL_DIR"),
         ):
             patcher = patch.object(agent, attribute, self.paths[name])
             patcher.start()
@@ -487,7 +488,7 @@ class InstallerTests(unittest.TestCase):
     def test_enroll_writes_the_host_and_starts_it(self):
         with patch.object(ControlPlane, "enroll", return_value=self.response) as enroll:
             result = Installer().enroll("https://vpn.example", "server-7", "key:once")
-        enroll.assert_called_once_with(key(5), hub=False)
+        enroll.assert_called_once_with(key(5), hub=False, addresses=None)
         self.assertEqual(result, {"name": "server-7", "address": "100.100.64.7", "enrolled": True})
         tunnel = self.paths["wireguard"] / "ivpn0.conf"
         self.assertEqual(
@@ -569,9 +570,12 @@ class InstallerTests(unittest.TestCase):
     def test_the_hub_enrolls_with_a_listen_port_and_a_wake_unit(self):
         wake = "/home/frappe/bench/sites/vpn.example/internal_vpn/wake"
         response = {k: v for k, v in self.response.items() if k != "hub_public_key"}
-        with patch.object(ControlPlane, "enroll", return_value=response) as enroll:
+        with (
+            patch.object(ControlPlane, "enroll", return_value=response) as enroll,
+            patch.object(Installer, "public_addresses", return_value=["203.0.113.10"]),
+        ):
             Installer().enroll("http://127.0.0.1:8000", "hub-1", "key:once", wake=wake, site="vpn.example")
-        enroll.assert_called_once_with(key(5), hub=True)
+        enroll.assert_called_once_with(key(5), hub=True, addresses=["203.0.113.10"])
         self.assertIn("ListenPort = 51820\n", (self.paths["wireguard"] / "ivpn0.conf").read_text())
         config = json.loads((self.paths["config"] / "host.json").read_text())
         self.assertEqual(
@@ -587,6 +591,33 @@ class InstallerTests(unittest.TestCase):
         self.assertIn(f"PathChanged={wake}\n", (self.paths["units"] / "internal-vpn-update.path").read_text())
         self.assertIn("StartLimitIntervalSec=0\n", service)  # a burst of wakes must not stop the path unit
         self.assertIn(("/usr/bin/systemctl", "restart", "internal-vpn-update.path"), self.commands)
+        # Forwarding, then the firewall with this network's subnet, loaded before the tunnel comes up.
+        self.assertIn("net.ipv4.ip_forward=1\n", (self.paths["sysctl"] / "90-internal-vpn.conf").read_text())
+        firewall = (self.paths["config"] / "hub.nft").read_text()
+        self.assertIn(
+            'iifname "ivpn0" oifname "ivpn0" ip saddr 100.100.64.0/24 ip daddr 100.100.64.0/24', firewall
+        )
+        self.assertEqual((self.paths["config"] / "hub.nft").stat().st_mode & 0o777, 0o600)
+        self.assertIn(
+            "RequiredBy=wg-quick@ivpn0.service\n",
+            (self.paths["units"] / "internal-vpn-firewall.service").read_text(),
+        )
+        firewall_on = self.commands.index(
+            ("/usr/bin/systemctl", "enable", "--now", "internal-vpn-firewall.service")
+        )
+        self.assertLess(
+            firewall_on, self.commands.index(("/usr/bin/systemctl", "enable", "--now", "wg-quick@ivpn0"))
+        )
+
+    def test_the_hub_suggests_only_public_default_route_addresses(self):
+        routes = iter(['[{"prefsrc": "9.9.9.9"}]', '[{"prefsrc": "fd00::1"}]'])
+
+        def execute(_, *command, **kwargs):
+            return SimpleNamespace(stdout=next(routes), returncode=0)
+
+        with patch.object(WireGuard, "execute", execute):
+            # fd00::1 is private; documentation addresses such as 203.0.113.10 are not global either.
+            self.assertEqual(Installer().public_addresses(), ["9.9.9.9"])
 
     def test_a_wake_file_must_be_a_plain_absolute_path(self):
         for wake in ("relative/wake", "/a/../etc/wake", "/a b/wake", "/a\nExecStart=/bin/sh", "/a/%h"):

@@ -9,6 +9,7 @@ from werkzeug.exceptions import abort
 from werkzeug.utils import redirect
 
 from internal_vpn.host import WireGuard
+from internal_vpn.internal_vpn.checklist import ENTRANCE_SEEN
 
 if TYPE_CHECKING:
     from internal_vpn.internal_vpn.doctype.vpn_network.vpn_network import VPNNetwork
@@ -64,6 +65,8 @@ class RequestCheck:
         return f"/api/method/{cmd}" if cmd else frappe.request.path.rstrip("/") or "/"
 
     def check_staff(self, user: str):
+        if self.is_request_over_vpn and not frappe.cache.get_value(ENTRANCE_SEEN):
+            frappe.cache.set_value(ENTRANCE_SEEN, 1)  # for the setup checklist
         path = self.get_request_path()
         if path in REALTIME_PATHS or path in OFF_VPN_PATHS or self.is_open_path(path):
             return
