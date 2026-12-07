@@ -96,7 +96,7 @@
       "default": "30",
       "non_negative": 1,
       "depends_on": "vpn_only_desk",
-      "description": "An engineer may use the site from outside the VPN until their first device is this old, to copy its configuration."
+      "description": "An engineer may use the site from outside the VPN until their first device is this old, to download its configuration."
     },
     {
       "fieldname": "guest_requests",
