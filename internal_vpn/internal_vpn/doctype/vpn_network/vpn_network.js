@@ -4,6 +4,9 @@ frappe.ui.form.on("VPN Network", {
 	},
 });
 
+// A saved or called copy of the form has no onload, so the sections fetch their own data.
+const NETWORK = { dt: "VPN Network", dn: "VPN Network" };
+
 class VPNNetworkForm {
 	constructor(frm) {
 		this.frm = frm;
@@ -25,12 +28,20 @@ class VPNNetworkForm {
 		frm.add_custom_button(__("Servers"), () => frappe.set_route("List", "VPN Server"));
 	}
 
-	// The setup checklist from VPNNetwork.onload: each step's state, and what to do about an open one.
+	// The setup checklist: each step's state, and what to do about an open one.
 	render_setup() {
+		frappe
+			.xcall("run_doc_method", { ...NETWORK, method: "get_setup" }, "GET")
+			.then((steps) => this.show_setup(steps));
+	}
+
+	show_setup(steps) {
 		const frm = this.frm;
-		const steps = frm.doc.__onload?.setup || [];
 		const open = steps.filter((step) => !step.done).length;
 		const wrapper = frm.get_field("setup").$wrapper.empty();
+		$(`<div class="mb-3 text-muted"></div>`)
+			.text(open ? __("{0} of {1} done", [steps.length - open, steps.length]) : __("Setup complete"))
+			.appendTo(wrapper);
 		for (const step of steps) {
 			const row = $(`<div class="d-flex mb-3">
 				<span class="mr-2 ${step.done ? "text-success" : "text-muted"}">${step.done ? "&#10003;" : "&#9675;"}</span>
@@ -40,12 +51,10 @@ class VPNNetworkForm {
 			row.find(".step-label").text(step.label);
 			if (!step.done) this.add_next_step(step, row.find(".step-hint"), row.find(".step-actions"));
 		}
-		frm.set_df_property(
-			"setup_section",
-			"label",
-			open ? __("Setup: {0} of {1} done", [steps.length - open, steps.length]) : __("Setup complete")
-		);
-		frm.fields_dict.setup_section.collapse(!open);
+		// Frappe folds collapsible sections on each refresh, except those the user opened.
+		const section = frm.fields_dict.setup_section;
+		section.expanded_by_user = open > 0;
+		section.collapse(!open);
 	}
 
 	add_next_step(step, hint, actions) {
@@ -141,8 +150,7 @@ class VPNNetworkForm {
 	// Pending invitations with the state of their emails, to send again or cancel.
 	render_invitations() {
 		const frm = this.frm;
-		const network = { dt: "VPN Network", dn: "VPN Network" };
-		frappe.xcall("run_doc_method", { ...network, method: "get_invitations" }, "GET").then((invitations) => {
+		frappe.xcall("run_doc_method", { ...NETWORK, method: "get_invitations" }, "GET").then((invitations) => {
 			frm.toggle_display("invitations_section", invitations.length > 0);
 			const wrapper = frm.get_field("invitations").$wrapper.empty();
 			for (const invitation of invitations) {
@@ -156,7 +164,7 @@ class VPNNetworkForm {
 				button(__("Resend"), () =>
 					frappe
 						.xcall("run_doc_method", {
-							...network,
+							...NETWORK,
 							method: "resend_invitation",
 							args: JSON.stringify({ invitation: invitation.name }),
 						})
@@ -169,7 +177,7 @@ class VPNNetworkForm {
 					frappe.confirm(__("Cancel the invitation to {0}? Frappe tells them by email.", [invitation.email]), () =>
 						frappe
 							.xcall("run_doc_method", {
-								...network,
+								...NETWORK,
 								method: "cancel_invitation",
 								args: JSON.stringify({ invitation: invitation.name }),
 							})

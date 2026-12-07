@@ -293,6 +293,11 @@ class TestVPNNetwork(VPNTestCase):
         def steps():
             return {step["key"]: step for step in SetupChecklist(frappe.get_doc("VPN Network")).get_steps()}
 
+        setup = self.call(MANAGER, "VPN Network", "VPN Network", "get_setup", http_method="GET")
+        self.assertEqual([step["key"] for step in setup], list(steps()))
+        with self.assertRaises(frappe.PermissionError):
+            self.call(ENGINEER, "VPN Network", "VPN Network", "get_setup", http_method="GET")
+
         ready = steps()
         self.assertTrue(ready["subnet"]["done"] and ready["hub"]["done"])
         self.assertFalse(ready["spoke"]["done"] or ready["guests"]["done"])
