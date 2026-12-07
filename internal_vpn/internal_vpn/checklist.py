@@ -6,8 +6,6 @@ import frappe
 from frappe import _
 from frappe.utils import cint, get_bench_path, get_url
 
-import internal_vpn
-
 if TYPE_CHECKING:
     from internal_vpn.internal_vpn.doctype.vpn_network.vpn_network import VPNNetwork
 
@@ -83,8 +81,7 @@ class SetupChecklist:
 
     def get_entrance_file(self) -> str:
         """The nginx file for the VPN Desk entrance, filled in for this site and hub."""
-        template = Path(internal_vpn.__file__).parent.parent / "deploy" / "internal-vpn-desk.conf"
-        text = template.read_text().split("\n", 2)[2]  # without the two lines about filling it in
+        text = (Path(__file__).parent / "entrance.conf").read_text().split("\n", 2)[2]  # without its header
         for placeholder, value in (
             ("<bench path>", get_bench_path()),
             ("<site>", frappe.local.site),

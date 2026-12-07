@@ -269,11 +269,9 @@ class VPNServer(VPNMember):
             frappe.throw(_("Only the hub reports handshakes and its wake file"))
         if handshakes is not None and not self.is_handshakes(handshakes):
             frappe.throw(_("Expected the hub's latest handshake per peer key, in Unix seconds"))
-        self.record_report(network, revision, digest if success else None, agent, hub_ping)
+        self.record_report(network, revision, digest if success else None, agent, hub_ping, wake)
         if handshakes:
             network.record_handshakes(handshakes)
-        if wake is not None and bool(self.wake_missing) == wake:
-            self.db_set("wake_missing", not wake, update_modified=False)
         return {"accepted": True}
 
     @staticmethod
@@ -297,25 +295,26 @@ class VPNServer(VPNMember):
         network,
         revision: int,
         digest: str | None,
-        agent: str | None = None,
-        hub_ping: dict | None = None,
+        agent: str,
+        hub_ping: dict | None,
+        wake: bool | None,
     ):
         """Record what the host applied; None means applying failed. Every host sends the digest of its
         agent."""
         if not (self.reported_revision or 0) <= revision <= network.revision:
             frappe.throw(_("Report revision is out of order"))
-        self.db_set(
-            {
-                "reported_revision": revision,
-                "apply_success": digest is not None,
-                "reported_digest": digest,
-                "reported_at": now_datetime(),
-                "agent_outdated": agent != WireGuard.agent_digest(),
-                "hub_rtt_ms": (hub_ping or {}).get("rtt_ms") or 0,
-                "hub_unreachable": bool(hub_ping) and not hub_ping["reachable"],
-            },
-            update_modified=False,
-        )
+        values = {
+            "reported_revision": revision,
+            "apply_success": digest is not None,
+            "reported_digest": digest,
+            "reported_at": now_datetime(),
+            "agent_outdated": agent != WireGuard.agent_digest(),
+            "hub_rtt_ms": (hub_ping or {}).get("rtt_ms") or 0,
+            "hub_unreachable": bool(hub_ping) and not hub_ping["reachable"],
+        }
+        if wake is not None:
+            values["wake_missing"] = not wake
+        self.db_set(values, update_modified=False)
         if self.name == network.hub and digest is not None:
             network.release_addresses(revision)
         network.refresh_statuses(self.name)

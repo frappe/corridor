@@ -528,6 +528,16 @@ class TestVPNNetwork(VPNTestCase):
                 if allowed:
                     self.assertEqual(apps["internal_vpn"]["route"], "/desk/vpn-device")
 
+    def test_only_membership_changes_to_users_lock_the_network(self):
+        """Every User save runs the hook; most must not wait on the network row."""
+        with patch.object(VPNNetwork, "load_locked", wraps=VPNNetwork.load_locked) as locked:
+            self.act(
+                "Administrator", lambda: frappe.get_doc("User", ENGINEER).update({"bio": "Platform"}).save()
+            )
+            locked.assert_not_called()
+            self.act("Administrator", lambda: frappe.get_doc("User", ENGINEER).update({"enabled": 0}).save())
+            locked.assert_called()
+
     def test_user_changes_revoke_devices_and_protect_the_hub(self):
         device = self.device()
         self.report_hub()

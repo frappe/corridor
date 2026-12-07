@@ -11,6 +11,7 @@ from frappe.query_builder.functions import Min
 from frappe.utils import add_to_date, cint, convert_utc_to_system_timezone, get_datetime, now_datetime
 
 from internal_vpn.host import MAX_PEERS, WireGuard
+from internal_vpn.internal_vpn.checklist import SetupChecklist
 from internal_vpn.internal_vpn.telemetry import Telemetry
 
 MEMBER_ROLES = {"VPN Server": "VPN Host", "VPN Device": "VPN Engineer"}
@@ -83,8 +84,6 @@ class VPNNetwork(Document):
             self.wake_hub()
 
     def onload(self):
-        from internal_vpn.internal_vpn.checklist import SetupChecklist
-
         self.set_onload("setup", SetupChecklist(self).get_steps())
 
     def on_update(self):
@@ -166,7 +165,8 @@ class VPNNetwork(Document):
         """Store each member's latest handshake from the hub. Moves under a minute are not written,
         so an active peer costs about one write per WireGuard rekey."""
         for doctype in MEMBER_ROLES:
-            for member in frappe.get_all(doctype, fields=["name", "public_key", "last_handshake"], limit=0):
+            fields = ["name", "public_key", "last_handshake"]
+            for member in frappe.qb.get_query(doctype, fields=fields, for_update=True).run(as_dict=True):
                 seconds = handshakes.get(member.public_key)
                 if not seconds:
                     continue
@@ -397,19 +397,21 @@ class VPNNetwork(Document):
 
         return invite_by_email(emails, ["VPN Engineer"], "/desk/vpn-device", "internal_vpn")
 
+    @staticmethod
+    def changes_membership(user, method: str) -> bool:
+        """Whether a User change can change membership or the hub: only these take the network lock."""
+        relevant = set(MEMBER_ROLES.values())
+        previous = user.get_doc_before_save()
+        return (
+            method == "on_trash"
+            or not previous
+            or previous.enabled != user.enabled
+            or {row.role for row in previous.roles} & relevant != {row.role for row in user.roles} & relevant
+        )
+
     def on_user_change(self, user, method: str):
         """Track owner eligibility changes; keep the hub eligible."""
-        relevant = set(MEMBER_ROLES.values())
         roles = {row.role for row in user.roles}
-        previous = user.get_doc_before_save()
-        unchanged = (
-            previous
-            and previous.enabled == user.enabled
-            and {row.role for row in previous.roles} & relevant == roles & relevant
-        )
-        if method != "on_trash" and unchanged:
-            return
-
         hub_user = frappe.db.get_value("VPN Server", self.hub, "user", for_update=True) if self.hub else None
         if hub_user == user.name and (method == "on_trash" or not user.enabled or "VPN Host" not in roles):
             frappe.throw(_("The hub account must stay enabled with the VPN Host role"))
@@ -489,7 +491,8 @@ def refresh_statuses():
 
 
 def on_user_change(user, method=None):
-    VPNNetwork.load_locked().on_user_change(user, method)
+    if VPNNetwork.changes_membership(user, method):
+        VPNNetwork.load_locked().on_user_change(user, method)
 
 
 def after_install():
