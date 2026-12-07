@@ -36,7 +36,9 @@ class VPNServerForm {
 		if (!frm.is_new() && frm.has_perm("write"))
 			frm.add_custom_button(__("New Enrollment"), () =>
 				frappe.confirm(
-					__("Remove {0}'s key and token, and open a new enrollment window?", [frm.doc.label]),
+					__("Remove {0}'s key and token, and open a new enrollment window?", [
+						frappe.utils.escape_html(frm.doc.label),
+					]),
 					() =>
 						frm
 							.call("new_enrollment")
@@ -68,7 +70,7 @@ class VPNServerForm {
 		const command = this.enrollment?.command;
 		if (!command) return;
 		const dialog = new frappe.ui.Dialog({
-			title: __("Enroll {0}", [this.frm.doc.label]),
+			title: __("Enroll {0}", [frappe.utils.escape_html(this.frm.doc.label)]),
 			size: "large",
 			fields: [
 				{

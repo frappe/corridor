@@ -226,6 +226,11 @@ class VPNNetwork(Document):
 
     def get_desk_url(self) -> str | None:
         address = frappe.db.get_value("VPN Server", self.hub, "address") if self.hub else None
+        return self.get_desk_url_at(address)
+
+    @staticmethod
+    def get_desk_url_at(address: str | None) -> str | None:
+        """Desk through the VPN entrance on the hub's VPN address."""
         return f"http://{address}" if address else None
 
     def allocate_address(self) -> str:

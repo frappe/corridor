@@ -19,7 +19,7 @@ class SetupChecklist:
     def __init__(self, network: "VPNNetwork"):
         self.network = network
         hub = network.hub and frappe.db.get_value(
-            "VPN Server", network.hub, ["status", "reported_at", "wake_missing"], as_dict=True
+            "VPN Server", network.hub, ["address", "status", "reported_at", "wake_missing"], as_dict=True
         )
         self.hub = hub or frappe._dict()
 
@@ -40,7 +40,7 @@ class SetupChecklist:
                 "entrance",
                 _("Sign in over the VPN"),
                 bool(frappe.cache.get_value(ENTRANCE_SEEN)),
-                url=network.get_desk_url(),
+                url=network.get_desk_url_at(hub.address),
             ),
             self.step("vpn_only", _("Turn on VPN-Only Desk"), bool(network.vpn_only_desk)),
             self.step("guests", _("Deny guest requests"), network.guest_requests == "Deny"),

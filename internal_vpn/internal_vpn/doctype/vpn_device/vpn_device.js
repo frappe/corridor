@@ -46,7 +46,7 @@ class VPNDeviceForm {
 		const frm = this.frm;
 		frappe.confirm(
 			__("Make new keys for {0}? Its current configuration stops working once the hub applies the change.", [
-				frm.doc.label,
+				frappe.utils.escape_html(frm.doc.label),
 			]),
 			async () => {
 				const keys = await VPNDeviceForm.generate_keys();

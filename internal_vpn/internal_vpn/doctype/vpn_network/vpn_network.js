@@ -15,11 +15,6 @@ class VPNNetworkForm {
 	refresh() {
 		const frm = this.frm;
 		frm.set_intro("");
-		if (frm.doc.hub)
-			frappe.db.get_value("VPN Server", frm.doc.hub, "status").then(({ message }) => {
-				if (["Failed", "Stale"].includes(message?.status))
-					frm.set_intro(__("The hub is {0}. See the VPN Server list.", [__(message.status)]), "red");
-			});
 		frm.set_query("hub", () => ({ filters: { enabled: 1 } }));
 		this.render_setup();
 		this.render_invitations();
@@ -38,6 +33,9 @@ class VPNNetworkForm {
 	// Steps run in order: the first open one shows what to do, later ones wait. Hidden once all are done.
 	show_setup(steps) {
 		const frm = this.frm;
+		// The hub's problem stays in view after setup too.
+		const { problem } = steps.find((step) => step.key === "agent");
+		if (problem) frm.set_intro(__("The hub is {0}. See the VPN Server list.", [__(problem)]), "red");
 		const current = steps.find((step) => !step.done);
 		frm.toggle_display("setup_section", Boolean(current));
 		const wrapper = frm.get_field("setup").$wrapper.empty();
@@ -161,19 +159,22 @@ class VPNNetworkForm {
 							args: JSON.stringify({ invitation: invitation.name }),
 						})
 						.then((message) => {
-							frappe.show_alert({ message: __("{0}: {1}", [invitation.email, VPNNetworkForm.mail_state(message)]) });
+							const state = `${invitation.email}: ${VPNNetworkForm.mail_state(message)}`;
+							frappe.show_alert({ message: frappe.utils.escape_html(state) });
 							this.render_invitations();
 						})
 				);
 				button(__("Cancel"), () =>
-					frappe.confirm(__("Cancel the invitation to {0}? Frappe tells them by email.", [invitation.email]), () =>
-						frappe
-							.xcall("run_doc_method", {
-								...NETWORK,
-								method: "cancel_invitation",
-								args: JSON.stringify({ invitation: invitation.name }),
-							})
-							.then(() => this.render_invitations())
+					frappe.confirm(
+						__("Cancel the invitation to {0}? Frappe tells them by email.", [frappe.utils.escape_html(invitation.email)]),
+						() =>
+							frappe
+								.xcall("run_doc_method", {
+									...NETWORK,
+									method: "cancel_invitation",
+									args: JSON.stringify({ invitation: invitation.name }),
+								})
+								.then(() => this.render_invitations())
 					)
 				);
 			}
