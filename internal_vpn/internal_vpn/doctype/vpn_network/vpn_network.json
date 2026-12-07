@@ -27,8 +27,7 @@
     {
       "fieldname": "setup_section",
       "label": "Setup",
-      "fieldtype": "Section Break",
-      "collapsible": 1
+      "fieldtype": "Section Break"
     },
     {
       "fieldname": "setup",
@@ -36,9 +35,8 @@
     },
     {
       "fieldname": "invitations_section",
-      "label": "Invitations",
+      "label": "Pending Invitations",
       "fieldtype": "Section Break",
-      "collapsible": 1,
       "hidden": 1
     },
     {

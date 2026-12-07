@@ -300,8 +300,15 @@ class TestVPNNetwork(VPNTestCase):
 
         ready = steps()
         self.assertTrue(ready["subnet"]["done"] and ready["hub"]["done"])
-        self.assertFalse(ready["spoke"]["done"] or ready["guests"]["done"])
-        self.assertIn(f"listen {self.hub.address}:80;", ready["entrance"]["file"])
+        self.assertFalse(ready["agent"]["done"] or ready["entrance"]["done"] or ready["guests"]["done"])
+        self.assertEqual(ready["entrance"]["url"], f"http://{self.hub.address}")
+
+        # The hub's agent runs once it has reported, also while it applies a change, until a problem.
+        frappe.db.set_value("VPN Server", self.hub.name, {"status": "Pending", "reported_at": now_datetime()})
+        self.assertTrue(steps()["agent"]["done"])
+        for problem in ({"status": "Stale"}, {"status": "Current", "wake_missing": 1}):
+            frappe.db.set_value("VPN Server", self.hub.name, problem)
+            self.assertFalse(steps()["agent"]["done"], problem)
 
         # Before a hub is set, the server that enrolled as the hub, with its agent's addresses.
         frappe.db.set_single_value("VPN Network", "hub", None)
