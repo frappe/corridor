@@ -466,6 +466,17 @@ class InstallerTests(unittest.TestCase):
             patcher = patch.object(agent, attribute, self.paths[name])
             patcher.start()
             self.addCleanup(patcher.stop)
+        self.entrance = root / "nginx" / "internal-vpn-desk.conf"
+        for attribute, value in (("ENTRANCE", self.entrance), ("NGINX", sys.executable)):
+            patcher = patch.object(agent, attribute, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        # The hub runs the bench, whose sites folder holds the wake file and Pilot's ports.
+        self.bench = root / "bench"
+        (self.bench / "sites").mkdir(parents=True)
+        (self.bench / "sites" / "common_site_config.json").write_text('{"socketio_port": 9100}')
+        self.wake = str(self.bench / "sites" / "vpn.example" / "internal_vpn" / "wake")
+        self.nginx_test = 0
         self.commands = []
 
         def execute(_, *command, input=None, **kwargs):
@@ -473,7 +484,8 @@ class InstallerTests(unittest.TestCase):
             output = {"genkey": "private-key", "pubkey": key(5)}.get(
                 command[1] if len(command) > 1 else "", ""
             )
-            return SimpleNamespace(stdout=output + "\n", returncode=0)
+            returncode = self.nginx_test if command[:2] == (sys.executable, "-t") else 0
+            return SimpleNamespace(stdout=output + "\n", returncode=returncode)
 
         patcher = patch.object(WireGuard, "execute", execute)
         patcher.start()
@@ -568,7 +580,7 @@ class InstallerTests(unittest.TestCase):
         )
 
     def test_the_hub_enrolls_with_a_listen_port_and_a_wake_unit(self):
-        wake = "/home/frappe/bench/sites/vpn.example/internal_vpn/wake"
+        wake = self.wake
         response = {k: v for k, v in self.response.items() if k != "hub_public_key"}
         with (
             patch.object(ControlPlane, "enroll", return_value=response) as enroll,
@@ -585,7 +597,7 @@ class InstallerTests(unittest.TestCase):
         self.assertNotIn("hub_public_key", config)
         service = (self.paths["units"] / "internal-vpn-update.service").read_text()
         self.assertIn(
-            "ProtectHome=tmpfs\nBindReadOnlyPaths=-/home/frappe/bench/sites/vpn.example/internal_vpn\n",
+            f"ProtectHome=tmpfs\nBindReadOnlyPaths=-{Path(wake).parent}\n",
             service,
         )
         self.assertIn(f"PathChanged={wake}\n", (self.paths["units"] / "internal-vpn-update.path").read_text())
@@ -608,6 +620,66 @@ class InstallerTests(unittest.TestCase):
         self.assertLess(
             firewall_on, self.commands.index(("/usr/bin/systemctl", "enable", "--now", "wg-quick@ivpn0"))
         )
+        # The VPN Desk entrance, from this host's own values, checked by nginx before it reloads.
+        entrance = self.entrance.read_text()
+        for line in (
+            "listen 100.100.64.7:80;",
+            "proxy_pass http://127.0.0.1:8000;",
+            "server 127.0.0.1:9100 backup;",
+            f"server unix:{self.bench}/config/socketio.sock max_fails=0;",
+            "proxy_set_header X-Frappe-Site-Name vpn.example;",
+            "proxy_set_header X-Real-IP $remote_addr;",
+        ):
+            self.assertIn(line, entrance)
+        self.assertLess(
+            self.commands.index((sys.executable, "-t")),
+            self.commands.index(("/usr/bin/systemctl", "reload", "nginx")),
+        )
+
+    def test_nginx_must_accept_the_entrance(self):
+        config = {
+            "wake": self.wake,
+            "site": "vpn.example",
+            "address": "100.100.64.1",
+            "url": "http://127.0.0.1:8000",
+        }
+        Installer().install_entrance(config)
+        working = self.entrance.read_text()
+        self.nginx_test = 1
+        for previous in (working, None):
+            with self.subTest(previous=bool(previous)):
+                if previous is None:
+                    self.entrance.unlink()
+                self.commands.clear()
+                with self.assertRaises(ValueError):
+                    Installer().install_entrance({**config, "address": "100.100.64.2"})
+                self.assertEqual(self.entrance.read_text() if self.entrance.exists() else None, previous)
+                self.assertNotIn(("/usr/bin/systemctl", "reload", "nginx"), self.commands)
+
+    def test_the_hub_needs_its_wake_file_in_its_site_and_nginx(self):
+        sites = self.bench / "sites"
+        for wake, site in (
+            (self.wake, "other.example"),
+            (self.wake, ".."),
+            (str(sites / "vpn.example" / "wake"), "vpn.example"),
+            ("/wake", "vpn.example"),
+        ):
+            with (
+                self.subTest(wake=wake, site=site),
+                patch.object(ControlPlane, "enroll") as enroll,
+                self.assertRaises(ValueError),
+            ):
+                Installer().enroll("http://127.0.0.1:8000", "hub-1", "key:once", wake=wake, site=site)
+            enroll.assert_not_called()
+        with (
+            patch.object(agent, "NGINX", "/nonexistent/nginx"),
+            patch.object(ControlPlane, "enroll") as enroll,
+            self.assertRaises(ValueError),
+        ):
+            Installer().enroll(
+                "http://127.0.0.1:8000", "hub-1", "key:once", wake=self.wake, site="vpn.example"
+            )
+        enroll.assert_not_called()
 
     def test_the_hub_suggests_only_public_default_route_addresses(self):
         routes = iter(['[{"prefsrc": "9.9.9.9"}]', '[{"prefsrc": "fd00::1"}]'])

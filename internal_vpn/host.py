@@ -33,7 +33,7 @@ RULE_FIELDS = {"source", "destination", "ports"}
 ACCESS_TABLE = "inet internal_vpn_access"
 # Absolute paths, so the agent never depends on PATH.
 WG, NFT, SYSTEMCTL, PYTHON = "/usr/bin/wg", "/usr/sbin/nft", "/usr/bin/systemctl", "/usr/bin/python3"
-IP, SYSCTL = "/usr/sbin/ip", "/usr/sbin/sysctl"
+IP, SYSCTL, NGINX = "/usr/sbin/ip", "/usr/sbin/sysctl", "/usr/sbin/nginx"
 HUB_PORT = 51820
 MAX_PEERS = 10000
 # Peers per `wg set` call, so a full hub fits in a few calls well under the kernel's argument limit.
@@ -43,6 +43,8 @@ CONFIG_DIR = Path("/etc/internal-vpn")
 AGENT_DIR = Path("/opt/internal-vpn")
 UNIT_DIR = Path("/etc/systemd/system")
 SYSCTL_DIR = Path("/etc/sysctl.d")
+ENTRANCE = Path("/etc/nginx/conf.d/internal-vpn-desk.conf")
+SITE_NAME = r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}"
 UPDATE_SERVICE = """[Unit]
 Description=Apply current internal VPN membership
 # The hub's path unit may start it many times in a burst; a start limit would stop the path unit.
@@ -150,6 +152,62 @@ ExecStart=/usr/sbin/nft -f /etc/internal-vpn/hub.nft
 WantedBy=multi-user.target
 # The tunnel does not start without the firewall.
 RequiredBy=wg-quick@$interface.service
+""")
+# The VPN Desk entrance: staff reach this site at the hub's VPN address. Pilot leaves this file alone.
+# Pilot's realtime server listens on the bench's socket, or on its port; Pilot's own upstream lists both.
+HUB_ENTRANCE = Template("""upstream internal-vpn-realtime {
+    server unix:$bench/config/socketio.sock max_fails=0;
+    server 127.0.0.1:$realtime_port backup;
+}
+
+server {
+    listen $address:80;
+    server_name _;
+    client_max_body_size 50m;
+
+    location /assets {
+        root $bench/sites;
+        try_files $$uri =404;
+    }
+
+    # Frappe's FORCE_DOWNLOAD_EXTENSIONS, as in Pilot's template: inline markup would be stored XSS.
+    location ~* ^/files/.*\\.(svg|svgz|html|htm|xhtml|xht|shtml|shtm|mhtml|mht|xml|xsl|xslt|swf)$$ {
+        root $bench/sites/$site/public;
+        add_header Content-Disposition "attachment";
+        try_files $$uri @app;
+    }
+
+    location /files/ {
+        root $bench/sites/$site/public;
+        try_files $$uri @app;
+    }
+
+    location / {
+        try_files /nonexistent @app;
+    }
+
+    location /socket.io {
+        proxy_pass http://internal-vpn-realtime;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $$http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $$host;
+        proxy_set_header Origin http://$$http_host;
+        proxy_set_header X-Frappe-Site-Name $site;
+    }
+
+    # Only nginx sets X-Real-IP, from the WireGuard peer: the app trusts it to tell VPN requests.
+    location @app {
+        proxy_pass http://127.0.0.1:$web_port;
+        proxy_read_timeout 120;
+        proxy_redirect off;
+        proxy_set_header Host $$host;
+        proxy_set_header X-Frappe-Site-Name $site;
+        proxy_set_header X-Real-IP $$remote_addr;
+        proxy_set_header X-Forwarded-For $$remote_addr;
+        proxy_set_header X-Forwarded-Proto http;
+    }
+}
 """)
 # About 140 bytes per hub peer, so the response cap leaves room for MAX_PEERS.
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
@@ -306,7 +364,7 @@ class ControlPlane:
         ):
             raise ValueError("Control plane requires HTTPS, or HTTP on this host's loopback")
         site = config.get("site")
-        if loopback and not (isinstance(site, str) and re.fullmatch(r"[A-Za-z0-9.-]{1,253}", site)):
+        if loopback and not (isinstance(site, str) and re.fullmatch(SITE_NAME, site)):
             raise ValueError("Loopback requires the site's name")
         self.url = config["url"].rstrip("/") + "/api/method/run_doc_method"
         self.name = config["name"]
@@ -643,7 +701,9 @@ class Installer:
         if tunnel.exists() or config.exists():
             raise ValueError("This host is already enrolled")
         if wake is not None:
-            self.validate_wake(wake)
+            self.get_bench(self.validate_wake(wake), site)
+            if not Path(NGINX).exists():
+                raise ValueError("The hub serves the VPN Desk entrance with nginx")
         control_plane = ControlPlane(
             {"url": url, "name": name, "token": token, "ca_file": ca_file, "site": site}
         )
@@ -688,6 +748,8 @@ class Installer:
         self.stage = "start"
         self.wireguard.execute(SYSTEMCTL, "enable", "--now", f"wg-quick@{interface}", timeout=60)
         self.install_units(host)
+        if wake:
+            self.install_entrance(host)
         return {"name": name, "address": str(address), "enrolled": True}
 
     def install_hub_system(self, interface: str, subnet: ipaddress.IPv4Network):
@@ -701,6 +763,29 @@ class Installer:
         self.write(UNIT_DIR / "internal-vpn-firewall.service", unit, 0o644)
         self.wireguard.execute(SYSTEMCTL, "daemon-reload", timeout=60)
         self.wireguard.execute(SYSTEMCTL, "enable", "--now", "internal-vpn-firewall.service", timeout=60)
+
+    def install_entrance(self, config: dict):
+        """Serve Desk at the hub's VPN address, from values this host checks itself: the app never sends
+        nginx text to root. If nginx rejects the file, the previous one stays."""
+        self.stage = "entrance"
+        bench = self.get_bench(self.validate_wake(config["wake"]), config["site"])
+        ports = json.loads((bench / "sites" / "common_site_config.json").read_text())
+        text = HUB_ENTRANCE.substitute(
+            bench=bench,
+            site=config["site"],
+            address=ipaddress.IPv4Address(config["address"]),
+            web_port=self.parse_port(urlsplit(config["url"]).port),
+            realtime_port=self.parse_port(ports.get("socketio_port", 9000)),
+        )
+        previous = ENTRANCE.read_text() if ENTRANCE.exists() else None
+        self.write(ENTRANCE, text, 0o644)
+        if self.wireguard.execute(NGINX, "-t", check=False, timeout=30).returncode:
+            if previous is None:
+                ENTRANCE.unlink()
+            else:
+                self.write(ENTRANCE, previous, 0o644)
+            raise ValueError("nginx rejected the VPN Desk entrance")
+        self.wireguard.execute(SYSTEMCTL, "reload", "nginx", timeout=60)
 
     def public_addresses(self) -> list[str]:
         """The public source addresses of this host's default routes, offered as the hub endpoint.
@@ -760,6 +845,22 @@ class Installer:
         return Path(value)
 
     @staticmethod
+    def get_bench(wake: Path, site) -> Path:
+        """The app writes the hub's wake file at <bench>/sites/<site>/internal_vpn/wake."""
+        if not (isinstance(site, str) and re.fullmatch(SITE_NAME, site)) or len(wake.parents) < 5:
+            raise ValueError("Invalid site")
+        bench = wake.parents[3]
+        if wake.parent != bench / "sites" / site / "internal_vpn":
+            raise ValueError("The wake file is not in the site's folder")
+        return bench
+
+    @staticmethod
+    def parse_port(value) -> int:
+        if type(value) is not int or not 0 < value < 65536:
+            raise ValueError("Invalid port")
+        return value
+
+    @staticmethod
     def write(path: Path, text: str, mode: int):
         """Replace a file atomically, root-owned with `mode` from the start."""
         path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
@@ -782,7 +883,7 @@ def main():
     update = commands.add_parser("update", help="apply current membership")
     update.add_argument("--state", type=Path, required=True)
     upgrade = commands.add_parser("upgrade", help="install this app's current agent and its units")
-    units = commands.add_parser("units", help="install this agent's units")
+    units = commands.add_parser("units", help="install this agent's units, and on the hub its entrance")
     for command in (update, upgrade, units):
         command.add_argument("--config", type=Path, required=True)
     enroll = commands.add_parser("enroll", help="join the network")
@@ -815,6 +916,8 @@ def main():
             elif args.command == "units":
                 worker = Installer(config["interface"])
                 worker.install_units(config)
+                if config.get("wake"):
+                    worker.install_entrance(config)
                 result = {"units": True}
             else:
                 worker = Host(config)
