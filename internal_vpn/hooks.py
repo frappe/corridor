@@ -36,7 +36,7 @@ scheduler_events = {
         ],
         "*/5 * * * *": [
             "internal_vpn.internal_vpn.telemetry.send_telemetry",
-            "internal_vpn.internal_vpn.doctype.vpn_network.vpn_network.end_onboarding_sessions",
+            "internal_vpn.internal_vpn.request_check.end_onboarding_sessions",
         ],
     }
 }

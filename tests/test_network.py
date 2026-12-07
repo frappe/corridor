@@ -9,6 +9,7 @@ from test_host import key
 
 from internal_vpn.host import Host, WireGuard
 from internal_vpn.internal_vpn.doctype.vpn_network.vpn_network import VPNNetwork
+from internal_vpn.internal_vpn.membership import Membership
 
 SUBNET = "100.100.64.0/24"
 
@@ -41,11 +42,12 @@ class TopologyTests(unittest.TestCase):
         network.access_control = 0
         return network
 
-    def configuration(self, peer, members=None, revision=1):
+    def membership(self, members=None, revision=1):
         members = self.members if members is None else members
-        return self.network(revision).build_configuration(
-            peer, self.hub, {member.name: member for member in members}
-        )
+        return Membership(self.network(revision), self.hub, {member.name: member for member in members})
+
+    def configuration(self, peer, members=None, revision=1):
+        return self.membership(members, revision).get_configuration(peer)
 
     def host(self, peer, topology):
         return Host(
@@ -90,16 +92,15 @@ class TopologyTests(unittest.TestCase):
         self.assertEqual(self.configuration(self.device, remaining)["peers"], [])
 
     def test_unrelated_revision_keeps_spoke_current_but_requires_hub_acknowledgement(self):
-        network = self.network(revision=2)
-        members = {peer.name: peer for peer in self.members}
+        membership = self.membership(revision=2)
         for peer in (self.hub, self.spoke):
             peer.apply_success = 1
             peer.reported_revision = 1
             peer.reported_digest = WireGuard.digest(self.configuration(peer))
-        self.assertTrue(network.is_current(self.spoke, self.hub, members))
-        self.assertFalse(network.is_current(self.hub, self.hub, members))
+        self.assertTrue(membership.is_current(self.spoke))
+        self.assertFalse(membership.is_current(self.hub))
         self.hub.reported_revision = 2
-        self.assertTrue(network.is_current(self.hub, self.hub, members))
+        self.assertTrue(membership.is_current(self.hub))
 
     def test_hub_endpoint_change_invalidates_spokes(self):
         before = WireGuard.digest(self.configuration(self.spoke))

@@ -12,6 +12,8 @@ from werkzeug.wrappers import Request
 
 from internal_vpn.host import Host, WireGuard
 from internal_vpn.internal_vpn.doctype.vpn_network.vpn_network import VPNNetwork
+from internal_vpn.internal_vpn.membership import Membership
+from internal_vpn.internal_vpn.request_check import RequestCheck
 from internal_vpn.internal_vpn.telemetry import Telemetry, send_telemetry
 
 IGNORE_TEST_RECORD_DEPENDENCIES = ["User", "VPN Server"]
@@ -495,12 +497,12 @@ class TestVPNNetwork(VPNTestCase):
         self.device()
         frappe.set_user("Administrator")
         network = VPNNetwork.load_locked()
-        full = network.build_configuration(service, *network.get_membership())
-        with patch.object(VPNNetwork, "query_members", wraps=VPNNetwork.query_members) as query:
-            hub, members = network.get_membership(service.name)
-        self.assertEqual(set(members), {self.hub.name, service.name})
+        full = Membership.load(network).get_configuration(service)
+        with patch.object(Membership, "query", wraps=Membership.query) as query:
+            membership = Membership.load(network, service.name)
+        self.assertEqual(set(membership.members), {self.hub.name, service.name})
         self.assertTrue(all(call.args[2] == [self.hub.name, service.name] for call in query.call_args_list))
-        self.assertEqual(network.build_configuration(service, hub, members), full)
+        self.assertEqual(membership.get_configuration(service), full)
         self.update("VPN Server", service.name, enabled=0)
         self.assertEqual(self.call(SPOKE, "VPN Server", service.name, "get_configuration")["peers"], [])
 
@@ -573,10 +575,10 @@ class TestVPNNetwork(VPNTestCase):
 
         during, after = session(35), session(5)
         network = frappe.get_doc("VPN Network")
-        network.end_onboarding_sessions()
+        RequestCheck(network).end_onboarding_sessions()
         self.assertEqual(self.session_ids(), {during, after})  # the window has not ended yet
         frappe.db.set_value("VPN Device", device.name, "creation", add_to_date(now_datetime(), minutes=-40))
-        network.end_onboarding_sessions()
+        RequestCheck(network).end_onboarding_sessions()
         self.assertEqual(self.session_ids(), {after})
 
     @staticmethod

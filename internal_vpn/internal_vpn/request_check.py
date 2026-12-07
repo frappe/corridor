@@ -5,6 +5,9 @@ from urllib.parse import urlencode
 
 import frappe
 from frappe import _
+from frappe.query_builder import DocType
+from frappe.query_builder.functions import Min
+from frappe.utils import add_to_date, cint, get_datetime, now_datetime
 from werkzeug.exceptions import abort
 from werkzeug.utils import redirect
 
@@ -46,7 +49,7 @@ REALTIME_PATHS = frozenset(
 
 class RequestCheck:
     """Runs before Frappe handles each request: guests reach only sign-in, and with VPN-Only Desk on,
-    limited staff reach this site only over the VPN."""
+    limited staff reach this site only over the VPN. It also ends the sessions that rule no longer allows."""
 
     def __init__(self, network: "VPNNetwork"):
         self.network = network
@@ -70,7 +73,7 @@ class RequestCheck:
         path = self.get_request_path()
         if path in REALTIME_PATHS or path in OFF_VPN_PATHS or self.is_open_path(path):
             return
-        if not self.network.is_vpn_required(user) or self.is_request_over_vpn:
+        if not self.is_vpn_required(user) or self.is_request_over_vpn:
             return
         request = frappe.request
         if request.method in ("GET", "HEAD") and not path.startswith("/api/"):
@@ -109,7 +112,7 @@ class RequestCheck:
         user = frappe.cache.get_value(f"one_time_login_key:{key}")
         desk_url = (
             user
-            and self.network.is_vpn_required(user)
+            and self.is_vpn_required(user)
             and not self.is_request_over_vpn
             and self.network.get_desk_url()
         )
@@ -120,6 +123,56 @@ class RequestCheck:
             )
             return
         login_via_key(key)
+
+    def is_vpn_required(self, user: str) -> bool:
+        """Whether VPN-Only Desk limits this user. Engineers are exempt until their first device is
+        older than the onboarding window."""
+        if (
+            not self.network.vpn_only_desk
+            or frappe.get_cached_value("User", user, "user_type") != "System User"
+        ):
+            return False
+        roles = frappe.get_roles(user)
+        if user == "Administrator" or "VPN Manager" in roles or "VPN Engineer" not in roles:
+            return True
+        first = frappe.get_all(
+            "VPN Device", {"owner": user}, pluck="creation", order_by="creation asc", limit=1
+        )
+        return bool(first) and get_datetime(first[0]) < add_to_date(
+            now_datetime(), minutes=-cint(self.network.onboarding_minutes)
+        )
+
+    def clear_staff_sessions(self):
+        """Sessions from before VPN-Only Desk may belong to the public domain, and realtime accepts
+        any session. The current one stays, so this save completes."""
+        from frappe.sessions import clear_sessions
+
+        sessions = DocType("Sessions")
+        for user in frappe.qb.from_(sessions).select(sessions.user).distinct().run(pluck=True):
+            if self.is_vpn_required(user):
+                clear_sessions(user, keep_current=user == frappe.session.user, force=True)
+
+    def end_onboarding_sessions(self):
+        """An engineer may sign in on the public domain inside the onboarding window, and realtime would
+        still accept that session after it. A session started after the window came over the VPN."""
+        from frappe.sessions import delete_session
+
+        if not self.network.vpn_only_desk:
+            return
+        device, sessions = DocType("VPN Device"), DocType("Sessions")
+        firsts = frappe.qb.from_(device).select(device.owner, Min(device.creation)).groupby(device.owner)
+        ends = {}
+        for user, first in firsts.run():
+            end = add_to_date(first, minutes=cint(self.network.onboarding_minutes))
+            if end < now_datetime():
+                ends[user] = end
+        if not ends:
+            return
+        query = frappe.qb.from_(sessions).select(sessions.sid, sessions.user, sessions.sessiondata)
+        for sid, user, data in query.where(sessions.user.isin(list(ends))).run():
+            started = frappe.parse_json(data).get("creation")  # get_datetime(None) is now
+            if (not started or get_datetime(started) < ends[user]) and self.is_vpn_required(user):
+                delete_session(sid_hash=sid, user=user, reason="Onboarding window ended")
 
     @property
     def is_request_over_vpn(self) -> bool:
@@ -134,6 +187,10 @@ class RequestCheck:
 
 def check_request():
     RequestCheck(frappe.get_cached_doc("VPN Network")).check()
+
+
+def end_onboarding_sessions():
+    RequestCheck(frappe.get_cached_doc("VPN Network")).end_onboarding_sessions()
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])  # nosemgrep

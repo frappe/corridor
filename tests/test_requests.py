@@ -22,7 +22,6 @@ from internal_vpn.internal_vpn.doctype.vpn_network.test_vpn_network import (
     ENGINEER,
     HUB,
     MANAGER,
-    MODULE,
     OTHER,
     ROLES,
     SPOKE,
@@ -170,7 +169,8 @@ class MembershipTests(VPNRequests, unittest.TestCase):
         self.assertEqual(status(engineer, **public), 200)
         self.device()
         self.assertEqual(status(engineer, **public), 200)
-        with patch(f"{MODULE}.now_datetime", return_value=add_to_date(now_datetime(), minutes=31)):
+        clock = "internal_vpn.internal_vpn.request_check.now_datetime"
+        with patch(clock, return_value=add_to_date(now_datetime(), minutes=31)):
             self.assertEqual(status(engineer, **public), 403)
             self.assertEqual(status(engineer, **vpn), 200)
         self.save_network(vpn_only_desk=0)

@@ -1,22 +1,18 @@
 import time
-from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.query_builder import DocType
-from frappe.query_builder.functions import Min
 from frappe.utils import add_to_date, cint, convert_utc_to_system_timezone, get_datetime, now_datetime
 
 from internal_vpn.host import MAX_PEERS, WireGuard
 from internal_vpn.internal_vpn.checklist import SetupChecklist
 from internal_vpn.internal_vpn.invitations import APP, Invitations
+from internal_vpn.internal_vpn.membership import MEMBER_OWNERS, MEMBER_ROLES, Membership
+from internal_vpn.internal_vpn.request_check import RequestCheck
 from internal_vpn.internal_vpn.telemetry import Telemetry
-
-MEMBER_ROLES = {"VPN Server": "VPN Host", "VPN Device": "VPN Engineer"}
-MEMBER_OWNERS = {"VPN Server": "user", "VPN Device": "owner"}
 
 
 class VPNNetwork(Document):
@@ -88,39 +84,7 @@ class VPNNetwork(Document):
         if self.has_value_changed("revision") or self.has_value_changed("stale_minutes"):
             self.refresh_statuses()
         if self.has_value_changed("vpn_only_desk") and self.vpn_only_desk:
-            self.clear_staff_sessions()
-
-    def clear_staff_sessions(self):
-        """Sessions from before VPN-Only Desk may belong to the public domain, and realtime accepts
-        any session. The current one stays, so this save completes."""
-        from frappe.sessions import clear_sessions
-
-        sessions = frappe.qb.DocType("Sessions")
-        for user in frappe.qb.from_(sessions).select(sessions.user).distinct().run(pluck=True):
-            if self.is_vpn_required(user):
-                clear_sessions(user, keep_current=user == frappe.session.user, force=True)
-
-    def end_onboarding_sessions(self):
-        """An engineer may sign in on the public domain inside the onboarding window, and realtime would
-        still accept that session after it. A session started after the window came over the VPN."""
-        from frappe.sessions import delete_session
-
-        if not self.vpn_only_desk:
-            return
-        device, sessions = DocType("VPN Device"), DocType("Sessions")
-        firsts = frappe.qb.from_(device).select(device.owner, Min(device.creation)).groupby(device.owner)
-        ends = {}
-        for user, first in firsts.run():
-            end = add_to_date(first, minutes=cint(self.onboarding_minutes))
-            if end < now_datetime():
-                ends[user] = end
-        if not ends:
-            return
-        query = frappe.qb.from_(sessions).select(sessions.sid, sessions.user, sessions.sessiondata)
-        for sid, user, data in query.where(sessions.user.isin(list(ends))).run():
-            started = frappe.parse_json(data).get("creation")  # get_datetime(None) is now
-            if (not started or get_datetime(started) < ends[user]) and self.is_vpn_required(user):
-                delete_session(sid_hash=sid, user=user, reason="Onboarding window ended")
+            RequestCheck(self).clear_staff_sessions()
 
     def validate_hub(self, previous: str | None):
         if previous and self.hub != previous:
@@ -147,14 +111,14 @@ class VPNNetwork(Document):
         VPN Server Health notification."""
         if not self.hub:
             return
-        hub, members = self.get_membership(name)
+        membership = Membership.load(self, name)
         deadline = add_to_date(now_datetime(), minutes=-(cint(self.stale_minutes) or 5))
         filters = {"name": name} if name else None
         servers = frappe.qb.get_query(
             "VPN Server", fields=["*"], filters=filters, order_by="name asc", for_update=True
         )
         for server in servers.run(as_dict=True):
-            status = self.get_server_status(server, hub, members, deadline)
+            status = self.get_server_status(server, membership, deadline)
             if status != server.status:
                 frappe.get_doc("VPN Server", server.name).db_set("status", status, update_modified=False)
 
@@ -174,7 +138,8 @@ class VPNNetwork(Document):
                 if not member.last_handshake or abs((seen - member.last_handshake).total_seconds()) >= 60:
                     frappe.db.set_value(doctype, member.name, "last_handshake", seen, update_modified=False)
 
-    def get_server_status(self, server, hub, members, deadline) -> str:
+    @staticmethod
+    def get_server_status(server, membership: Membership, deadline) -> str:
         """A missing report outranks the applied state: the host may have stopped running."""
         if not server.public_key:
             return "Not Enrolled"
@@ -182,7 +147,7 @@ class VPNNetwork(Document):
             return "Never Reported" if get_datetime(server.creation) < deadline else "Pending"
         if get_datetime(server.reported_at) < deadline:
             return "Stale"
-        if self.is_current(server, hub, members):
+        if membership.is_current(server):
             return "Current"
         if not server.apply_success:
             return "Failed"
@@ -208,21 +173,6 @@ class VPNNetwork(Document):
     def is_eligible(user: str, doctype: str) -> bool:
         enabled = frappe.db.get_value("User", user, "enabled")
         return bool(enabled) and MEMBER_ROLES[doctype] in frappe.get_roles(user)
-
-    def is_vpn_required(self, user: str) -> bool:
-        """Whether VPN-Only Desk limits this user. Engineers are exempt until their first device is
-        older than the onboarding window."""
-        if not self.vpn_only_desk or frappe.get_cached_value("User", user, "user_type") != "System User":
-            return False
-        roles = frappe.get_roles(user)
-        if user == "Administrator" or "VPN Manager" in roles or "VPN Engineer" not in roles:
-            return True
-        first = frappe.get_all(
-            "VPN Device", {"owner": user}, pluck="creation", order_by="creation asc", limit=1
-        )
-        return bool(first) and get_datetime(first[0]) < add_to_date(
-            now_datetime(), minutes=-cint(self.onboarding_minutes)
-        )
 
     def get_desk_url(self) -> str | None:
         address = frappe.db.get_value("VPN Server", self.hub, "address") if self.hub else None
@@ -269,53 +219,8 @@ class VPNNetwork(Document):
     def get_retired_addresses(self) -> dict[str, int]:
         return dict(frappe.parse_json(self.retired_addresses or "{}"))
 
-    def get_membership(self, name: str | None = None) -> tuple[dict, dict[str, dict]]:
-        """Enabled members with enabled, eligible owners. With `name`, only that member and the hub."""
-        names = [self.hub, name] if name and name != self.hub else None
-        members = {}
-        for doctype, role in MEMBER_ROLES.items():
-            for row in self.query_members(doctype, role, names):
-                members[row.name] = frappe._dict(row, doctype=doctype)
-        hub = members.get(self.hub)
-        if not hub:
-            frappe.throw(_("Select an active hub before configuring the network"))
-        return hub, dict(sorted(members.items()))
-
-    @staticmethod
-    def query_members(doctype: str, role: str, names: list[str] | None) -> list[dict]:
-        member, user, has_role = DocType(doctype), DocType("User"), DocType("Has Role")
-        owner = member[MEMBER_OWNERS[doctype]]
-        owners_with_role = (
-            frappe.qb.from_(has_role)
-            .select(has_role.parent)
-            .where((has_role.role == role) & (has_role.parenttype == "User"))
-        )
-        query = (
-            frappe.qb.from_(member)
-            .join(user)
-            .on(user.name == owner)
-            .select(member.star)
-            # Frappe gives Administrator every role without Has Role rows.
-            .where((member.enabled == 1) & (user.enabled == 1))
-            .where(owner.isin(owners_with_role) | (owner == "Administrator"))
-            .where(member.public_key.isnotnull())
-            .for_update()
-        )
-        if names:
-            query = query.where(member.name.isin(names))
-        return query.run(as_dict=True)
-
-    def is_current(self, member, hub, members) -> bool:
-        """Match the applied state, not tunnel health."""
-        desired = WireGuard.digest(self.build_configuration(member, hub, members))
-        return bool(
-            member.apply_success
-            and member.reported_digest == desired
-            and (member.name != hub.name or member.reported_revision == self.revision)
-        )
-
     def get_configuration(self, member) -> dict:
-        snapshot = self.build_configuration(member, *self.get_membership(member.name))
+        snapshot = Membership.load(self, member.name).get_configuration(member)
         if member.name == self.hub:
             self.issue_hub_digest(snapshot)
         return snapshot
@@ -328,70 +233,6 @@ class VPNNetwork(Document):
         if self.hub_digest:
             snapshot["revision"] = self.advance_revision()
         self.db_set("hub_digest", digest, update_modified=False)
-
-    def build_configuration(self, member, hub, members) -> dict:
-        """Protocol v3 snapshot. The hub lists every member as a /32, plus the servers for its rules;
-        a spoke lists only the hub."""
-
-        def entry(peer, endpoint, allowed_ips):
-            return {
-                "public_key": peer.public_key,
-                "address": peer.address,
-                "endpoint": endpoint,
-                "allowed_ips": allowed_ips,
-            }
-
-        is_hub = member.name == hub.name
-        if member.name not in members:
-            peers = []
-        elif is_hub:
-            peers = [
-                entry(peer, None, f"{peer.address}/32") for name, peer in members.items() if name != hub.name
-            ]
-        else:
-            peers = [entry(hub, self.hub_endpoint, self.subnet)]
-        return {
-            "version": 3,
-            "topology": "hub" if is_hub else "spoke",
-            "name": member.name,
-            "revision": self.revision,
-            "subnet": self.subnet,
-            "address": member.address,
-            "public_key": member.public_key,
-            "peers": peers,
-            "access": self.build_access(hub, members) if is_hub else None,
-        }
-
-    def build_access(self, hub, members) -> dict:
-        """Hub rules: servers reach each other, devices reach servers, and nothing opens a device.
-        With access control on, a device reaches only the servers its owner is granted in VPN Access."""
-        services = [
-            peer for name, peer in members.items() if peer.doctype == "VPN Server" and name != hub.name
-        ]
-        access = {
-            "restricted": bool(self.access_control),
-            "services": [s.address for s in services],
-            "rules": [],
-        }
-        if not self.access_control:
-            return access
-        addresses = {service.name: service.address for service in services}
-        grants = defaultdict(list)
-        for grant in frappe.qb.get_query(
-            "VPN Access", fields=["server", "user", "ports"], order_by="server asc", for_update=True
-        ).run(as_dict=True):
-            if grant.server in addresses:
-                grants[grant.user].append(grant)
-        for device in (peer for peer in members.values() if peer.doctype == "VPN Device"):
-            for grant in grants[device.owner]:
-                access["rules"].append(
-                    {
-                        "source": device.address,
-                        "destination": addresses[grant.server],
-                        "ports": grant.ports or "",
-                    }
-                )
-        return access
 
     @frappe.whitelist(methods=["POST"])
     def invite_engineers(self, emails: str) -> dict:
@@ -503,10 +344,6 @@ class VPNMember(Document):
 
 def has_desk_access() -> bool:
     return bool(frappe.has_permission("VPN Device", "read") or frappe.has_permission("VPN Network", "read"))
-
-
-def end_onboarding_sessions():
-    frappe.get_cached_doc("VPN Network").end_onboarding_sessions()
 
 
 def refresh_statuses():
