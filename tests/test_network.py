@@ -7,9 +7,9 @@ from unittest.mock import Mock, patch
 from frappe import _dict
 from test_host import key
 
-from internal_vpn.host import Host, WireGuard
-from internal_vpn.internal_vpn.doctype.vpn_network.vpn_network import VPNNetwork
-from internal_vpn.internal_vpn.membership import Membership
+from corridor.corridor.doctype.vpn_network.vpn_network import VPNNetwork
+from corridor.corridor.membership import Membership
+from corridor.host import Host, WireGuard
 
 SUBNET = "100.100.64.0/24"
 
@@ -20,7 +20,7 @@ class HubWakeTests(unittest.TestCase):
             VPNNetwork.wake_hub()
         db.after_commit.add.assert_called_once_with(VPNNetwork.write_wake)
         with tempfile.TemporaryDirectory() as folder:
-            wake = Path(folder, "internal_vpn", "wake")
+            wake = Path(folder, "corridor", "wake")
             with patch.object(VPNNetwork, "get_wake_path", return_value=wake):
                 VPNNetwork.write_wake()
             self.assertTrue(wake.read_text())
@@ -55,7 +55,7 @@ class TopologyTests(unittest.TestCase):
                 peer,
                 topology=topology,
                 subnet=SUBNET,
-                interface="ivpn0",
+                interface="cor0",
                 hub_public_key=self.hub.public_key,
             )
         )

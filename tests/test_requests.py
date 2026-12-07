@@ -16,9 +16,8 @@ from test_host import key
 from werkzeug.test import Client
 from werkzeug.wrappers import Response
 
-from internal_vpn.host import WireGuard
-from internal_vpn.internal_vpn.checklist import ENTRANCE_SEEN
-from internal_vpn.internal_vpn.doctype.vpn_network.test_vpn_network import (
+from corridor.corridor.checklist import ENTRANCE_SEEN
+from corridor.corridor.doctype.vpn_network.test_vpn_network import (
     ENGINEER,
     HUB,
     MANAGER,
@@ -27,7 +26,8 @@ from internal_vpn.internal_vpn.doctype.vpn_network.test_vpn_network import (
     SPOKE,
     VPNRequests,
 )
-from internal_vpn.internal_vpn.doctype.vpn_network.vpn_network import VPNNetwork
+from corridor.corridor.doctype.vpn_network.vpn_network import VPNNetwork
+from corridor.host import WireGuard
 
 SITES = os.environ.get("VPN_TEST_SITES_PATH")
 SITE = os.environ.get("VPN_TEST_SITE")
@@ -41,9 +41,9 @@ class MembershipTests(VPNRequests, unittest.TestCase):
         cls.wakeup = wakeup.start()
         cls.addClassCleanup(wakeup.stop)
         frappe.init(SITE, sites_path=SITES)
-        if not frappe.conf.get("internal_vpn_test_site"):
+        if not frappe.conf.get("corridor_test_site"):
             frappe.destroy()
-            raise RuntimeError("Refusing to reset a site without internal_vpn_test_site=1")
+            raise RuntimeError("Refusing to reset a site without corridor_test_site=1")
         frappe.connect()
         frappe.set_user("Administrator")
         frappe.flags.mute_emails = True
@@ -169,7 +169,7 @@ class MembershipTests(VPNRequests, unittest.TestCase):
         self.assertEqual(status(engineer, **public), 200)
         self.device()
         self.assertEqual(status(engineer, **public), 200)
-        clock = "internal_vpn.internal_vpn.request_check.now_datetime"
+        clock = "corridor.corridor.request_check.now_datetime"
         with patch(clock, return_value=add_to_date(now_datetime(), minutes=31)):
             self.assertEqual(status(engineer, **public), 403)
             self.assertEqual(status(engineer, **vpn), 200)
@@ -241,7 +241,7 @@ class MembershipTests(VPNRequests, unittest.TestCase):
         records = []
         handler = logging.Handler()
         handler.emit = records.append
-        logger = logging.getLogger(f"internal_vpn.guest-{SITE}")
+        logger = logging.getLogger(f"corridor.guest-{SITE}")
         logger.addHandler(handler)
         try:
             with self.http(use_cookies=bool(cookies)) as client:
@@ -357,7 +357,7 @@ class MembershipTests(VPNRequests, unittest.TestCase):
         self.assertTrue(all(len(snapshot["peers"]) == 1 for snapshot in polls[SPOKE]))
 
     def test_host_tokens_reach_only_their_own_server_over_http(self):
-        import internal_vpn.host
+        import corridor.host
 
         other = self.new_server("cargo")
         headers = self.api_headers(HUB)
@@ -389,7 +389,7 @@ class MembershipTests(VPNRequests, unittest.TestCase):
             agent = {"dt": "VPN Server", "dn": self.hub.name, "method": "agent"}
             with client.get(path, query_string=agent, headers=headers) as response:
                 self.assertEqual(response.status_code, 200)
-                self.assertEqual(response.get_data(), Path(internal_vpn.host.__file__).read_bytes())
+                self.assertEqual(response.get_data(), Path(corridor.host.__file__).read_bytes())
             with client.get(path, query_string=agent, headers=foreign) as response:
                 self.assertEqual(response.status_code, 403)
 

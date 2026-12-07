@@ -31,12 +31,12 @@ jobs:
         if: matrix.python == '3.14'
         run: |
           git clone -q --depth 1 https://github.com/frappe/semgrep-rules.git /tmp/semgrep-rules
-          uvx semgrep scan --metrics=off --error --config /tmp/semgrep-rules/rules --exclude 'tweetnacl-*' internal_vpn
+          uvx semgrep scan --metrics=off --error --config /tmp/semgrep-rules/rules --exclude 'tweetnacl-*' corridor
       - name: Form scripts and JSON
         if: matrix.python == '3.14'
         run: |
-          find internal_vpn -name '*.js' -not -path '*/tweetnacl-*' -print0 | xargs -0 -n1 node --check
-          find internal_vpn -name '*.json' -print0 | xargs -0 -n1 python3 -m json.tool --no-ensure-ascii > /dev/null
+          find corridor -name '*.js' -not -path '*/tweetnacl-*' -print0 | xargs -0 -n1 node --check
+          find corridor -name '*.json' -print0 | xargs -0 -n1 python3 -m json.tool --no-ensure-ascii > /dev/null
       - name: Host agent tests
         working-directory: tests
         run: PYTHONPATH=..:. uv run --no-project --python ${{ matrix.python }} python -m unittest test_host
@@ -68,19 +68,19 @@ jobs:
           pilot new ci --frappe-branch version-16
           pilot -b ci init
           pilot -b ci get-app "$APP_REPO" --commit "$APP_COMMIT" --skip-assets
-          pilot -b ci new-site "$SITE" --apps internal_vpn --admin-password admin --skip-assets
+          pilot -b ci new-site "$SITE" --apps corridor --admin-password admin --skip-assets
           pilot -b ci frappe --site "$SITE" set-config allow_tests true
-          pilot -b ci frappe --site "$SITE" set-config internal_vpn_test_site 1
+          pilot -b ci frappe --site "$SITE" set-config corridor_test_site 1
       - name: Start the bench
         run: |
           nohup pilot -b ci start > "$RUNNER_TEMP/bench.log" 2>&1 &
           for _ in $(seq 60); do pilot -b ci frappe --site "$SITE" execute frappe.ping && break; sleep 2; done
       - name: DocType tests
-        run: pilot -b ci frappe --site "$SITE" run-tests --app internal_vpn
+        run: pilot -b ci frappe --site "$SITE" run-tests --app corridor
       - name: Request, topology and host tests
         run: |
           cd "$HOME/pilot/benches/ci/sites"
-          VPN_TEST_SITES_PATH="$PWD" VPN_TEST_SITE="$SITE" PYTHONPATH=../apps/internal_vpn/tests \
+          VPN_TEST_SITES_PATH="$PWD" VPN_TEST_SITE="$SITE" PYTHONPATH=../apps/corridor/tests \
             ../env/bin/python -m unittest test_host test_network test_requests
       - name: Bench log
         if: failure()

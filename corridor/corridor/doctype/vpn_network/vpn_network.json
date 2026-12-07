@@ -1,0 +1,146 @@
+{
+  "doctype": "DocType",
+  "name": "VPN Network",
+  "module": "Corridor",
+  "issingle": 1,
+  "engine": "InnoDB",
+  "field_order": [
+    "setup_section",
+    "setup",
+    "invitations_section",
+    "invitations",
+    "settings_section",
+    "subnet",
+    "hub",
+    "hub_endpoint",
+    "stale_minutes",
+    "access_control",
+    "vpn_only_desk",
+    "onboarding_minutes",
+    "guest_requests",
+    "telemetry",
+    "revision",
+    "hub_digest",
+    "retired_addresses"
+  ],
+  "fields": [
+    {
+      "fieldname": "setup_section",
+      "label": "Setup",
+      "fieldtype": "Section Break"
+    },
+    {
+      "fieldname": "setup",
+      "fieldtype": "HTML"
+    },
+    {
+      "fieldname": "invitations_section",
+      "label": "Pending Invitations",
+      "fieldtype": "Section Break",
+      "hidden": 1
+    },
+    {
+      "fieldname": "invitations",
+      "fieldtype": "HTML"
+    },
+    {
+      "fieldname": "settings_section",
+      "label": "Network",
+      "fieldtype": "Section Break"
+    },
+    {
+      "fieldname": "subnet",
+      "label": "Subnet",
+      "fieldtype": "Data",
+      "default": "100.100.0.0/20",
+      "description": "Inside 100.64.0.0/10. The default holds 4,094 members. Fixed once servers or devices exist."
+    },
+    {
+      "fieldname": "hub",
+      "label": "Hub",
+      "fieldtype": "Link",
+      "options": "VPN Server",
+      "description": "Fixed once set."
+    },
+    {
+      "fieldname": "hub_endpoint",
+      "label": "Hub Endpoint",
+      "fieldtype": "Data",
+      "description": "Public UDP endpoint, such as 203.0.113.10:51820 or [2001:db8::10]:51820.",
+      "mandatory_depends_on": "eval:doc.hub"
+    },
+    {
+      "fieldname": "stale_minutes",
+      "label": "Stale After (Minutes)",
+      "fieldtype": "Int",
+      "default": "5",
+      "non_negative": 1,
+      "description": "A server that has not reported for this long is Stale, and managers are notified. At least 2."
+    },
+    {
+      "fieldname": "access_control",
+      "label": "Access Control",
+      "fieldtype": "Check",
+      "description": "When on, engineer devices reach only the servers granted in VPN Access. Servers always reach each other."
+    },
+    {
+      "fieldname": "vpn_only_desk",
+      "label": "VPN-Only Desk",
+      "fieldtype": "Check",
+      "description": "Staff reach this site only at the hub's VPN address. See VPN-only Desk in the host guide."
+    },
+    {
+      "fieldname": "onboarding_minutes",
+      "label": "Onboarding Window (Minutes)",
+      "fieldtype": "Int",
+      "default": "30",
+      "non_negative": 1,
+      "depends_on": "vpn_only_desk",
+      "description": "An engineer may use the site from outside the VPN until their first device is this old, to download its configuration."
+    },
+    {
+      "fieldname": "guest_requests",
+      "label": "Guest Requests",
+      "fieldtype": "Select",
+      "options": "Log\nDeny",
+      "default": "Log",
+      "description": "Requests from visitors who are not signed in, outside sign-in. See Guest requests in the host guide."
+    },
+    {
+      "fieldname": "telemetry",
+      "label": "Datum Telemetry",
+      "fieldtype": "Select",
+      "options": "\nPilot\nSite Config",
+      "description": "Sends VPN health to Datum every 5 minutes. Off when empty. See Telemetry in the host guide."
+    },
+    {
+      "fieldname": "revision",
+      "label": "Revision",
+      "fieldtype": "Int",
+      "read_only": 1,
+      "hidden": 1
+    },
+    {
+      "fieldname": "hub_digest",
+      "label": "Hub Digest",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "hidden": 1
+    },
+    {
+      "fieldname": "retired_addresses",
+      "label": "Retired Addresses",
+      "fieldtype": "JSON",
+      "read_only": 1,
+      "hidden": 1
+    }
+  ],
+  "permissions": [
+    {
+      "role": "VPN Manager",
+      "read": 1,
+      "write": 1
+    }
+  ],
+  "track_changes": 1
+}

@@ -10,8 +10,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-import internal_vpn.host as agent
-from internal_vpn.host import (
+import corridor.host as agent
+from corridor.host import (
     NFT,
     PEERS_PER_SET,
     WG,
@@ -45,7 +45,7 @@ CONFIG = {
     "subnet": "100.100.64.0/24",
     "address": "100.100.64.1",
     "public_key": key(1),
-    "interface": "ivpn0",
+    "interface": "cor0",
     "topology": "hub",
     "url": "https://vpn.example",
     "token": "never-print-me",
@@ -162,7 +162,7 @@ class UpdateTests(unittest.TestCase):
                 WireGuard.parse_ports(ports)
 
     def test_hub_replaces_access_rules_atomically(self):
-        link = 'iifname "ivpn0" oifname "ivpn0"'
+        link = 'iifname "cor0" oifname "cor0"'
         servers = f"{link} ip daddr {{ 100.100.64.2 }} accept"
         replies = f"{link} ip saddr {{ 100.100.64.2 }} ct state established,related accept"
         common = (
@@ -171,9 +171,7 @@ class UpdateTests(unittest.TestCase):
         )
         self.apply()
         (script,) = self.nft
-        self.assertTrue(
-            script.startswith("table inet internal_vpn_access\ndelete table inet internal_vpn_access\n")
-        )
+        self.assertTrue(script.startswith("table inet corridor_access\ndelete table inet corridor_access\n"))
         for line in (*common, servers, replies):
             self.assertIn(line, script)
         self.apply(snapshot=dict(SNAPSHOT, access=ACCESS))
@@ -205,7 +203,7 @@ class UpdateTests(unittest.TestCase):
     def test_reports_carry_the_agent_digest(self):
         import hashlib
 
-        import internal_vpn.host as agent
+        import corridor.host as agent
 
         with patch.object(ControlPlane, "_call") as call:
             ControlPlane(CONFIG).report(3, "a" * 64)
@@ -228,7 +226,7 @@ class UpdateTests(unittest.TestCase):
             self.host.wireguard.set_peers(changes)
         calls = [call.args for call in execute.call_args_list]
         self.assertEqual(len(calls), 3)
-        self.assertTrue(all(call[:3] == (WG, "set", "ivpn0") for call in calls))
+        self.assertTrue(all(call[:3] == (WG, "set", "cor0") for call in calls))
         self.assertEqual(calls[0][3:6], ("peer", key(9), "remove"))
         sent = [part for call in calls for part in call[3:]]
         self.assertEqual(sent, [part for change in changes for part in ("peer", *change)])
@@ -398,12 +396,12 @@ class UpdateTests(unittest.TestCase):
         config = self.state / "host.json"
         config.write_text(json.dumps(CONFIG))
         for target, stage in (
-            ("internal_vpn.host.Host.__init__", "configuration"),
-            ("internal_vpn.host.ControlPlane.get_configuration", "fetch"),
-            ("internal_vpn.host.Host.validate", "validation"),
-            ("internal_vpn.host.Host.accept_revision", "state"),
-            ("internal_vpn.host.Host.apply", "apply"),
-            ("internal_vpn.host.ControlPlane.report", "report"),
+            ("corridor.host.Host.__init__", "configuration"),
+            ("corridor.host.ControlPlane.get_configuration", "fetch"),
+            ("corridor.host.Host.validate", "validation"),
+            ("corridor.host.Host.accept_revision", "state"),
+            ("corridor.host.Host.apply", "apply"),
+            ("corridor.host.ControlPlane.report", "report"),
         ):
             output = io.StringIO()
             with (
@@ -466,7 +464,7 @@ class InstallerTests(unittest.TestCase):
             patcher = patch.object(agent, attribute, self.paths[name])
             patcher.start()
             self.addCleanup(patcher.stop)
-        self.entrance = root / "nginx" / "internal-vpn-desk.conf"
+        self.entrance = root / "nginx" / "corridor-desk.conf"
         for attribute, value in (("ENTRANCE", self.entrance), ("NGINX", sys.executable)):
             patcher = patch.object(agent, attribute, value)
             patcher.start()
@@ -475,7 +473,7 @@ class InstallerTests(unittest.TestCase):
         self.bench = root / "bench"
         (self.bench / "sites").mkdir(parents=True)
         (self.bench / "sites" / "common_site_config.json").write_text('{"socketio_port": 9100}')
-        self.wake = str(self.bench / "sites" / "vpn.example" / "internal_vpn" / "wake")
+        self.wake = str(self.bench / "sites" / "vpn.example" / "corridor" / "wake")
         self.nginx_test = 0
         self.commands = []
 
@@ -502,7 +500,7 @@ class InstallerTests(unittest.TestCase):
             result = Installer().enroll("https://vpn.example", "server-7", "key:once")
         enroll.assert_called_once_with(key(5), hub=False, addresses=None)
         self.assertEqual(result, {"name": "server-7", "address": "100.100.64.7", "enrolled": True})
-        tunnel = self.paths["wireguard"] / "ivpn0.conf"
+        tunnel = self.paths["wireguard"] / "cor0.conf"
         self.assertEqual(
             tunnel.read_text(), "[Interface]\nPrivateKey = private-key\nAddress = 100.100.64.7/24\n"
         )
@@ -522,17 +520,17 @@ class InstallerTests(unittest.TestCase):
             (tunnel, 0o600),
             (self.paths["config"] / "host.json", 0o600),
             (self.paths["agent"] / "host.py", 0o644),
-            (self.paths["units"] / "internal-vpn-update.timer", 0o644),
+            (self.paths["units"] / "corridor-update.timer", 0o644),
         ):
             self.assertEqual(path.stat().st_mode & 0o777, mode, path)
         self.assertEqual((self.paths["agent"] / "host.py").read_bytes(), Path(agent.__file__).read_bytes())
         self.assertEqual(
             [command for command in self.commands if command[0] == "/usr/bin/systemctl"],
             [
-                ("/usr/bin/systemctl", "enable", "--now", "wg-quick@ivpn0"),
+                ("/usr/bin/systemctl", "enable", "--now", "wg-quick@cor0"),
                 ("/usr/bin/systemctl", "daemon-reload"),
-                ("/usr/bin/systemctl", "enable", "internal-vpn-update.timer"),
-                ("/usr/bin/systemctl", "restart", "internal-vpn-update.timer"),
+                ("/usr/bin/systemctl", "enable", "corridor-update.timer"),
+                ("/usr/bin/systemctl", "restart", "corridor-update.timer"),
             ],
         )
 
@@ -570,13 +568,13 @@ class InstallerTests(unittest.TestCase):
         self.paths["agent"].mkdir()
         (self.paths["agent"] / "host.py").write_text("old = 1\n")
         with patch.object(ControlPlane, "fetch_agent", return_value=b"new = 2\n"):
-            result = Installer().upgrade(dict(CONFIG), Path("/etc/internal-vpn/host.json"))
+            result = Installer().upgrade(dict(CONFIG), Path("/etc/corridor/host.json"))
         self.assertTrue(result["changed"])
         self.assertEqual((self.paths["agent"] / "host.py").read_text(), "new = 2\n")
         agent_path = str(self.paths["agent"] / "host.py")
         self.assertEqual(
             self.commands,
-            [("/usr/bin/python3", agent_path, "units", "--config", "/etc/internal-vpn/host.json")],
+            [("/usr/bin/python3", agent_path, "units", "--config", "/etc/corridor/host.json")],
         )
 
     def test_the_hub_enrolls_with_a_listen_port_and_a_wake_unit(self):
@@ -588,37 +586,37 @@ class InstallerTests(unittest.TestCase):
         ):
             Installer().enroll("http://127.0.0.1:8000", "hub-1", "key:once", wake=wake, site="vpn.example")
         enroll.assert_called_once_with(key(5), hub=True, addresses=["203.0.113.10"])
-        self.assertIn("ListenPort = 51820\n", (self.paths["wireguard"] / "ivpn0.conf").read_text())
+        self.assertIn("ListenPort = 51820\n", (self.paths["wireguard"] / "cor0.conf").read_text())
         config = json.loads((self.paths["config"] / "host.json").read_text())
         self.assertEqual(
             (config["topology"], config["wake"], config["site"], config["url"]),
             ("hub", wake, "vpn.example", "http://127.0.0.1:8000"),
         )
         self.assertNotIn("hub_public_key", config)
-        service = (self.paths["units"] / "internal-vpn-update.service").read_text()
+        service = (self.paths["units"] / "corridor-update.service").read_text()
         self.assertIn(
             f"ProtectHome=tmpfs\nBindReadOnlyPaths=-{Path(wake).parent}\n",
             service,
         )
-        self.assertIn(f"PathChanged={wake}\n", (self.paths["units"] / "internal-vpn-update.path").read_text())
+        self.assertIn(f"PathChanged={wake}\n", (self.paths["units"] / "corridor-update.path").read_text())
         self.assertIn("StartLimitIntervalSec=0\n", service)  # a burst of wakes must not stop the path unit
-        self.assertIn(("/usr/bin/systemctl", "restart", "internal-vpn-update.path"), self.commands)
+        self.assertIn(("/usr/bin/systemctl", "restart", "corridor-update.path"), self.commands)
         # Forwarding, then the firewall with this network's subnet, loaded before the tunnel comes up.
-        self.assertIn("net.ipv4.ip_forward=1\n", (self.paths["sysctl"] / "90-internal-vpn.conf").read_text())
+        self.assertIn("net.ipv4.ip_forward=1\n", (self.paths["sysctl"] / "90-corridor.conf").read_text())
         firewall = (self.paths["config"] / "hub.nft").read_text()
         self.assertIn(
-            'iifname "ivpn0" oifname "ivpn0" ip saddr 100.100.64.0/24 ip daddr 100.100.64.0/24', firewall
+            'iifname "cor0" oifname "cor0" ip saddr 100.100.64.0/24 ip daddr 100.100.64.0/24', firewall
         )
         self.assertEqual((self.paths["config"] / "hub.nft").stat().st_mode & 0o777, 0o600)
         self.assertIn(
-            "RequiredBy=wg-quick@ivpn0.service\n",
-            (self.paths["units"] / "internal-vpn-firewall.service").read_text(),
+            "RequiredBy=wg-quick@cor0.service\n",
+            (self.paths["units"] / "corridor-firewall.service").read_text(),
         )
         firewall_on = self.commands.index(
-            ("/usr/bin/systemctl", "enable", "--now", "internal-vpn-firewall.service")
+            ("/usr/bin/systemctl", "enable", "--now", "corridor-firewall.service")
         )
         self.assertLess(
-            firewall_on, self.commands.index(("/usr/bin/systemctl", "enable", "--now", "wg-quick@ivpn0"))
+            firewall_on, self.commands.index(("/usr/bin/systemctl", "enable", "--now", "wg-quick@cor0"))
         )
         # The VPN Desk entrance, from this host's own values, checked by nginx before it reloads.
         entrance = self.entrance.read_text()
