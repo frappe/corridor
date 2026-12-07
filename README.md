@@ -18,11 +18,12 @@ Engineer devices --WireGuard--> Hub --WireGuard--> Servers (Central, Atlas, Carg
 
 | Path | Purpose |
 | --- | --- |
-| `internal_vpn/internal_vpn/doctype/vpn_network` | The network settings (Single): subnet, hub, revisions, server status, the hub apply job, request checks for guests and VPN-only Desk, user hooks. Shared member rules |
+| `internal_vpn/internal_vpn/doctype/vpn_network` | The network settings (Single): subnet, hub, revisions, server status, the hub apply job, who VPN-only Desk limits, user hooks. Shared member rules |
 | `internal_vpn/internal_vpn/doctype/vpn_server` | A hub or service host: key, enablement, configuration, reports, status |
 | `internal_vpn/internal_vpn/doctype/vpn_device` | An engineer's device: key, enablement, configuration |
 | `internal_vpn/internal_vpn/doctype/vpn_access` | Grants one engineer's devices access to one server, optionally limited to ports |
 | `internal_vpn/internal_vpn/notification` | **VPN Server Health** tells managers when a server turns Failed or Stale and when it recovers. **VPN Device Registered** tells them about every new device |
+| `internal_vpn/internal_vpn/request_check.py` | Runs before every request: guests reach only sign-in, and VPN-only staff reach the site only over the VPN |
 | `internal_vpn/internal_vpn/telemetry.py` | Optional: the hub sends VPN health to Datum every 5 minutes |
 | `internal_vpn/host.py` | Host agent: `enroll`, `update`, `upgrade`. Standard library only. The hub job imports it |
 | `deploy/` | Hub firewall and its unit, sudoers rule, the VPN Desk entrance for nginx, and the [host guide](deploy/README.md) |
