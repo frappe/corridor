@@ -229,6 +229,64 @@ class TestVPNNetwork(VPNTestCase):
         self.assertIn("VPN Engineer", frappe.get_roles(email))
         self.assertTrue(self.device(key(4), actor=email).name)
 
+    def test_managers_see_each_invitation_email_and_can_send_it_again(self):
+        sent, failed = (f"vpn-{name}-{frappe.generate_hash(length=6)}@example.test" for name in ("a", "b"))
+        mail = "frappe.core.doctype.user_invitation.user_invitation.UserInvitation.send_invitation_mail"
+
+        def queue(email, status, error=None):
+            frappe.get_doc(
+                {
+                    "doctype": "Email Queue",
+                    "sender": "vpn@example.test",
+                    "message": "invitation",
+                    "status": status,
+                    "error": error,
+                    "recipients": [{"recipient": email}],
+                }
+            ).insert(ignore_permissions=True)
+
+        with patch(mail):
+            result = self.call(
+                MANAGER, "VPN Network", "VPN Network", "invite_engineers", emails=f"{sent}, {failed}"
+            )
+        self.assertEqual(result["mail"], {})  # nothing queued: Frappe's own send is patched out
+        queue(sent, "Sent")
+        queue(failed, "Error", "Traceback (most recent call last):\nSMTPAuthenticationError: bad login")
+        pending = {
+            row["email"]: row
+            for row in self.call(MANAGER, "VPN Network", "VPN Network", "get_invitations", http_method="GET")
+        }
+        self.assertEqual(pending[sent]["mail"], "Sent")
+        self.assertEqual(
+            (pending[failed]["mail"], pending[failed]["mail_error"]),
+            ("Error", "SMTPAuthenticationError: bad login"),
+        )
+        with self.assertRaises(frappe.PermissionError):
+            self.call(ENGINEER, "VPN Network", "VPN Network", "get_invitations", http_method="GET")
+
+        with patch(mail) as resent:
+            self.call(
+                MANAGER, "VPN Network", "VPN Network", "resend_invitation", invitation=pending[failed]["name"]
+            )
+        resent.assert_called_once()
+        with patch("frappe.sendmail") as cancelled:
+            self.call(
+                MANAGER, "VPN Network", "VPN Network", "cancel_invitation", invitation=pending[sent]["name"]
+            )
+        self.assertEqual(frappe.db.get_value("User Invitation", pending[sent]["name"], "status"), "Cancelled")
+        cancelled.assert_called_once()  # Frappe tells the person
+        for method in ("resend_invitation", "cancel_invitation"):
+            with self.subTest(method=method), self.assertRaises(frappe.ValidationError):
+                self.call(MANAGER, "VPN Network", "VPN Network", method, invitation=pending[sent]["name"])
+        with self.assertRaises(frappe.PermissionError):
+            self.call(
+                ENGINEER,
+                "VPN Network",
+                "VPN Network",
+                "resend_invitation",
+                invitation=pending[failed]["name"],
+            )
+
     def test_the_setup_checklist_follows_the_network(self):
         from internal_vpn.internal_vpn.checklist import HUB_ADDRESSES, SetupChecklist
 

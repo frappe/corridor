@@ -12,6 +12,7 @@ from frappe.utils import add_to_date, cint, convert_utc_to_system_timezone, get_
 
 from internal_vpn.host import MAX_PEERS, WireGuard
 from internal_vpn.internal_vpn.checklist import SetupChecklist
+from internal_vpn.internal_vpn.invitations import APP, Invitations
 from internal_vpn.internal_vpn.telemetry import Telemetry
 
 MEMBER_ROLES = {"VPN Server": "VPN Host", "VPN Device": "VPN Engineer"}
@@ -391,11 +392,28 @@ class VPNNetwork(Document):
         return access
 
     @frappe.whitelist(methods=["POST"])
-    def invite_engineers(self, emails: str) -> dict[str, list[str]]:
-        """Frappe checks that the inviter may grant VPN Engineer."""
+    def invite_engineers(self, emails: str) -> dict:
+        """Frappe checks that the inviter may grant VPN Engineer. Each invited address comes back with the
+        state of its email, which Frappe sends at once."""
         from frappe.core.api.user_invitation import invite_by_email
 
-        return invite_by_email(emails, ["VPN Engineer"], "/desk/vpn-device", "internal_vpn")
+        since = now_datetime()
+        result = invite_by_email(emails, ["VPN Engineer"], "/desk/vpn-device", APP)
+        return {**result, "mail": Invitations.get_mail(result["invited_emails"], since)}
+
+    @frappe.whitelist(methods=["GET"])
+    def get_invitations(self) -> list[dict]:
+        return Invitations.get_pending()
+
+    @frappe.whitelist(methods=["POST"])
+    def resend_invitation(self, invitation: str) -> dict:
+        self.check_permission("write")
+        return Invitations.resend(invitation)
+
+    @frappe.whitelist(methods=["POST"])
+    def cancel_invitation(self, invitation: str):
+        self.check_permission("write")
+        Invitations.cancel(invitation)
 
     @staticmethod
     def changes_membership(user, method: str) -> bool:

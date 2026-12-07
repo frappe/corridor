@@ -7,6 +7,8 @@
   "field_order": [
     "setup_section",
     "setup",
+    "invitations_section",
+    "invitations",
     "settings_section",
     "subnet",
     "hub",
@@ -30,6 +32,17 @@
     },
     {
       "fieldname": "setup",
+      "fieldtype": "HTML"
+    },
+    {
+      "fieldname": "invitations_section",
+      "label": "Invitations",
+      "fieldtype": "Section Break",
+      "collapsible": 1,
+      "hidden": 1
+    },
+    {
+      "fieldname": "invitations",
       "fieldtype": "HTML"
     },
     {

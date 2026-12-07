@@ -19,6 +19,7 @@ class VPNNetworkForm {
 			});
 		frm.set_query("hub", () => ({ filters: { enabled: 1 } }));
 		this.render_setup();
+		this.render_invitations();
 
 		frm.add_custom_button(__("Invite Engineer"), () => this.invite_engineer());
 		frm.add_custom_button(__("Servers"), () => frappe.set_route("List", "VPN Server"));
@@ -117,9 +118,12 @@ class VPNNetworkForm {
 			freeze: true,
 			callback: ({ message }) => {
 				dialog.hide();
+				const invited = message.invited_emails.map(
+					(email) => `${email} (${VPNNetworkForm.mail_state(message.mail[email])})`
+				);
 				frappe.msgprint(
 					[
-						[__("Invited"), message.invited_emails],
+						[__("Invited"), invited],
 						[__("Already invited"), message.pending_invite_emails],
 						[__("Already accepted"), message.accepted_invite_emails],
 						[__("Disabled users"), message.disabled_user_emails],
@@ -129,7 +133,58 @@ class VPNNetworkForm {
 						.join("<br>"),
 					__("Invite Engineer")
 				);
+				this.render_invitations();
 			},
 		});
+	}
+
+	// Pending invitations with the state of their emails, to send again or cancel.
+	render_invitations() {
+		const frm = this.frm;
+		const network = { dt: "VPN Network", dn: "VPN Network" };
+		frappe.xcall("run_doc_method", { ...network, method: "get_invitations" }, "GET").then((invitations) => {
+			frm.toggle_display("invitations_section", invitations.length > 0);
+			const wrapper = frm.get_field("invitations").$wrapper.empty();
+			for (const invitation of invitations) {
+				const row = $(`<div class="d-flex align-items-center mb-2">
+					<div class="flex-grow-1"><div class="invite-email"></div><div class="invite-state small text-muted"></div></div>
+				</div>`).appendTo(wrapper);
+				row.find(".invite-email").text(invitation.email);
+				row.find(".invite-state").text(VPNNetworkForm.mail_state(invitation));
+				const button = (label, action) =>
+					$(`<button class="btn btn-xs btn-default ml-2"></button>`).text(label).on("click", action).appendTo(row);
+				button(__("Resend"), () =>
+					frappe
+						.xcall("run_doc_method", {
+							...network,
+							method: "resend_invitation",
+							args: JSON.stringify({ invitation: invitation.name }),
+						})
+						.then((message) => {
+							frappe.show_alert({ message: __("{0}: {1}", [invitation.email, VPNNetworkForm.mail_state(message)]) });
+							this.render_invitations();
+						})
+				);
+				button(__("Cancel"), () =>
+					frappe.confirm(__("Cancel the invitation to {0}? Frappe tells them by email.", [invitation.email]), () =>
+						frappe
+							.xcall("run_doc_method", {
+								...network,
+								method: "cancel_invitation",
+								args: JSON.stringify({ invitation: invitation.name }),
+							})
+							.then(() => this.render_invitations())
+					)
+				);
+			}
+		});
+	}
+
+	// Frappe sends the invitation email at once, so this is its final state.
+	static mail_state(mail) {
+		if (!mail?.mail) return __("no email found");
+		if (mail.mail === "Sent") return __("email sent");
+		if (mail.mail === "Error") return __("email failed: {0}", [mail.mail_error || __("see the Email Queue")]);
+		return __("email queued");
 	}
 }
