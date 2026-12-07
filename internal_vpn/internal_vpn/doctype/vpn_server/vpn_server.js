@@ -67,8 +67,9 @@ class VPNServerForm {
 	}
 
 	expiry() {
-		return __("Run this as root on the server before {0}. It works once.", [
-			frappe.datetime.str_to_user(this.enrollment.expires),
-		]);
+		const expires = frappe.datetime.str_to_user(this.enrollment.expires);
+		return this.enrollment.hub
+			? __("The network has no hub yet, so this server enrolls as the hub. Run this as root on the machine that runs this site, before {0}. It works once.", [expires])
+			: __("Run this as root on the server before {0}. It works once.", [expires]);
 	}
 }

@@ -1,7 +1,0 @@
-# Replace frappe with the hub's bench OS user. Install with visudo.
-Cmnd_Alias IVPN_SHOW = /usr/bin/wg show ivpn0 public-key, /usr/bin/wg show ivpn0 allowed-ips, \
-    /usr/bin/wg show ivpn0 endpoints, /usr/bin/wg show ivpn0 persistent-keepalive, \
-    /usr/bin/wg show ivpn0 latest-handshakes
-Cmnd_Alias IVPN_SET = /usr/bin/wg set ivpn0 peer *
-Cmnd_Alias IVPN_NFT = /usr/sbin/nft -f -
-frappe ALL=(root) NOPASSWD: IVPN_SHOW, IVPN_SET, IVPN_NFT

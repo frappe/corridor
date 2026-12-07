@@ -1,6 +1,8 @@
+import tempfile
 import unittest
 from copy import deepcopy
-from unittest.mock import patch
+from pathlib import Path
+from unittest.mock import Mock, patch
 
 from frappe import _dict
 from test_host import key
@@ -11,17 +13,16 @@ from internal_vpn.internal_vpn.doctype.vpn_network.vpn_network import VPNNetwork
 SUBNET = "100.100.64.0/24"
 
 
-class HubApplyTests(unittest.TestCase):
-    def test_only_the_hub_site_enqueues_the_apply_job(self):
-        for conf, enqueued in (({}, False), ({"internal_vpn_interface": "ivpn0"}, True)):
-            with (
-                self.subTest(conf=conf),
-                patch("frappe.conf", _dict(conf)),
-                patch("frappe.enqueue") as enqueue,
-            ):
-                VPNNetwork.enqueue_hub_apply()
-                self.assertEqual(enqueue.called, enqueued)
-        self.assertTrue(enqueue.call_args.kwargs["enqueue_after_commit"])
+class HubWakeTests(unittest.TestCase):
+    def test_changes_wake_the_hub_after_commit(self):
+        with patch("frappe.db", new=Mock()) as db:  # frappe.db is unbound without a site
+            VPNNetwork.wake_hub()
+        db.after_commit.add.assert_called_once_with(VPNNetwork.write_wake)
+        with tempfile.TemporaryDirectory() as folder:
+            wake = Path(folder, "internal_vpn", "wake")
+            with patch.object(VPNNetwork, "get_wake_path", return_value=wake):
+                VPNNetwork.write_wake()
+            self.assertTrue(wake.read_text())
 
 
 class TopologyTests(unittest.TestCase):

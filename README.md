@@ -5,12 +5,12 @@ A Frappe app that runs a hub-and-spoke WireGuard network for internal servers an
 ```text
 Engineer devices --WireGuard--> Hub --WireGuard--> Servers (Central, Atlas, Cargo, ...)
                                  |
-                    VPN app applies hub peers
+                     host.py applies hub peers
 ```
 
-- The app runs on the hub and owns membership. It never sees a private key.
-- The app applies the hub's peers itself, in a job after each change and once a minute, through a narrow sudoers rule.
-- Every spoke runs `host.py` as root. It fetches its peer list, applies it to `ivpn0` and reports back.
+- The app runs on the hub and owns membership. It never sees a private key, and it needs no sudo.
+- Every host, the hub included, runs `host.py` as root. It fetches its peer list, applies it to `ivpn0` and reports back.
+- On the hub, the app writes a wake file after each change, and a systemd path unit runs the agent at once. A timer runs it every minute too.
 - Revocation takes effect when the hub applies it. Spokes need no refresh.
 - The VPN adds reachability only. Services keep their own login.
 
@@ -18,15 +18,15 @@ Engineer devices --WireGuard--> Hub --WireGuard--> Servers (Central, Atlas, Carg
 
 | Path | Purpose |
 | --- | --- |
-| `internal_vpn/internal_vpn/doctype/vpn_network` | The network settings (Single): subnet, hub, revisions, server status, the hub apply job, who VPN-only Desk limits, user hooks. Shared member rules |
+| `internal_vpn/internal_vpn/doctype/vpn_network` | The network settings (Single): subnet, hub, revisions, server status, waking the hub's agent, who VPN-only Desk limits, user hooks. Shared member rules |
 | `internal_vpn/internal_vpn/doctype/vpn_server` | A hub or service host: key, enablement, configuration, reports, status |
 | `internal_vpn/internal_vpn/doctype/vpn_device` | An engineer's device: key, enablement, configuration |
 | `internal_vpn/internal_vpn/doctype/vpn_access` | Grants one engineer's devices access to one server, optionally limited to ports |
 | `internal_vpn/internal_vpn/notification` | **VPN Server Health** tells managers when a server turns Failed or Stale and when it recovers. **VPN Device Registered** tells them about every new device |
 | `internal_vpn/internal_vpn/request_check.py` | Runs before every request: guests reach only sign-in, and VPN-only staff reach the site only over the VPN |
 | `internal_vpn/internal_vpn/telemetry.py` | Optional: the hub sends VPN health to Datum every 5 minutes |
-| `internal_vpn/host.py` | Host agent: `enroll`, `update`, `upgrade`. Standard library only. The hub job imports it |
-| `deploy/` | Hub firewall and its unit, sudoers rule, the VPN Desk entrance for nginx, and the [host guide](deploy/README.md) |
+| `internal_vpn/host.py` | Host agent on the hub and every spoke: `enroll`, `update`, `upgrade`. Runs as root from systemd units it installs. Standard library only |
+| `deploy/` | Hub firewall and its unit, the VPN Desk entrance for nginx, and the [host guide](deploy/README.md) |
 
 ## Roles
 

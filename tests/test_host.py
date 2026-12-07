@@ -11,7 +11,17 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import internal_vpn.host as agent
-from internal_vpn.host import NFT, PEERS_PER_SET, WG, ControlPlane, Host, NoRedirect, Spoke, WireGuard, main
+from internal_vpn.host import (
+    NFT,
+    PEERS_PER_SET,
+    WG,
+    ControlPlane,
+    Host,
+    Installer,
+    NoRedirect,
+    WireGuard,
+    main,
+)
 
 
 def key(byte):
@@ -187,16 +197,6 @@ class UpdateTests(unittest.TestCase):
         )
         self.assertEqual(self.nft, [])
 
-    def test_hub_job_runs_only_whitelisted_absolute_commands_through_sudo(self):
-        with patch("subprocess.run", return_value=SimpleNamespace(stdout="")) as run:
-            Host(CONFIG, sudo=True).wireguard.show("public-key")
-            Host(CONFIG).wireguard.show("public-key")
-        self.assertEqual(
-            run.call_args_list[0].args[0],
-            ["/usr/bin/sudo", "-n", "/usr/bin/wg", "show", "ivpn0", "public-key"],
-        )
-        self.assertEqual(run.call_args_list[1].args[0], ["/usr/bin/wg", "show", "ivpn0", "public-key"])
-
     def test_handshakes_are_read_per_peer(self):
         with patch.object(WireGuard, "show", return_value=f"{key(2)}\t1700000000\n{key(3)}\t0") as show:
             self.assertEqual(self.host.wireguard.handshakes(), {key(2): 1700000000, key(3): 0})
@@ -268,6 +268,7 @@ class UpdateTests(unittest.TestCase):
             patch.object(ControlPlane, "get_configuration", return_value=snapshot),
             patch.object(ControlPlane, "report", side_effect=report) as reported,
             patch.object(Host, "apply", side_effect=apply) as applied,
+            patch.object(Host, "read_handshakes", return_value={key(2): 1700000000}),
         ):
             try:
                 self.host.update(self.state)
@@ -287,7 +288,7 @@ class UpdateTests(unittest.TestCase):
         with self.assertRaises(OSError):
             self.update(apply=OSError)
         self.assertEqual(json.loads((self.state / "revision.json").read_text())["revision"], 3)
-        self.reported.assert_called_once_with(3, None, None)
+        self.reported.assert_called_once_with(3, None, handshakes=None)
 
     def test_unavailable_control_plane_does_not_apply_cached_membership(self):
         with (
@@ -302,7 +303,7 @@ class UpdateTests(unittest.TestCase):
         with self.assertRaises(OSError):
             self.update(report=OSError("report unreachable"))
         self.applied.assert_called_once_with(SNAPSHOT)
-        self.reported.assert_called_once_with(3, WireGuard.digest(SNAPSHOT), None)
+        self.reported.assert_called_once_with(3, WireGuard.digest(SNAPSHOT), handshakes={key(2): 1700000000})
 
     def test_spokes_report_a_ping_to_the_hub(self):
         self.host = Host(
@@ -339,7 +340,18 @@ class UpdateTests(unittest.TestCase):
             with self.subTest(ping=ping), patch.object(Host, "ping", side_effect=[ping]) as probe:
                 self.update(snapshot)
             probe.assert_called_once_with("100.100.64.1")
-            self.reported.assert_called_once_with(3, WireGuard.digest(snapshot), sent)
+            self.reported.assert_called_once_with(3, WireGuard.digest(snapshot), hub_ping=sent)
+
+    def test_a_wake_during_a_run_runs_it_again(self):
+        """systemd drops a wake that comes while the agent runs."""
+        wakes = iter([1, 2, 2, 2])
+        with patch.object(Host, "woken", side_effect=lambda: next(wakes)):
+            self.update()
+        self.assertEqual(self.applied.call_count, 2)
+
+    def test_handshakes_never_stop_the_report(self):
+        with patch.object(WireGuard, "handshakes", side_effect=OSError("wg failed")):
+            self.assertIsNone(self.host.read_handshakes())
 
     def test_https_only_and_no_redirects(self):
         for url in (
@@ -408,7 +420,7 @@ class PingTests(unittest.TestCase):
             self.host.ping("100.100.64.2")
 
 
-class SpokeTests(unittest.TestCase):
+class InstallerTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -444,8 +456,8 @@ class SpokeTests(unittest.TestCase):
 
     def test_enroll_writes_the_host_and_starts_it(self):
         with patch.object(ControlPlane, "enroll", return_value=self.response) as enroll:
-            result = Spoke().enroll("https://vpn.example", "server-7", "key:once")
-        enroll.assert_called_once_with(key(5))
+            result = Installer().enroll("https://vpn.example", "server-7", "key:once")
+        enroll.assert_called_once_with(key(5), hub=False)
         self.assertEqual(result, {"name": "server-7", "address": "100.100.64.7", "enrolled": True})
         tunnel = self.paths["wireguard"] / "ivpn0.conf"
         self.assertEqual(
@@ -474,9 +486,10 @@ class SpokeTests(unittest.TestCase):
         self.assertEqual(
             [command for command in self.commands if command[0] == "/usr/bin/systemctl"],
             [
-                ("/usr/bin/systemctl", "daemon-reload"),
                 ("/usr/bin/systemctl", "enable", "--now", "wg-quick@ivpn0"),
-                ("/usr/bin/systemctl", "enable", "--now", "internal-vpn-update.timer"),
+                ("/usr/bin/systemctl", "daemon-reload"),
+                ("/usr/bin/systemctl", "enable", "internal-vpn-update.timer"),
+                ("/usr/bin/systemctl", "restart", "internal-vpn-update.timer"),
             ],
         )
 
@@ -489,11 +502,11 @@ class SpokeTests(unittest.TestCase):
                 patch("sys.stdin", io.StringIO(stdin)),
                 patch("sys.stdout", io.StringIO()),
                 patch("os.geteuid", return_value=0),
-                patch.object(Spoke, "enroll", return_value={"enrolled": True}) as enroll,
+                patch.object(Installer, "enroll", return_value={"enrolled": True}) as enroll,
             ):
                 if called:
                     main()
-                    enroll.assert_called_once_with("https://vpn.example", "server-7", "key:once", None)
+                    enroll.assert_called_once_with("https://vpn.example", "server-7", "key:once", None, None)
                 else:
                     with self.assertRaises(SystemExit):
                         main()
@@ -504,17 +517,50 @@ class SpokeTests(unittest.TestCase):
         self.paths["config"].mkdir()
         (self.paths["config"] / "host.json").write_text("{}")
         with patch.object(ControlPlane, "enroll") as enroll, self.assertRaises(ValueError):
-            Spoke().enroll("https://vpn.example", "server-7", "key:once")
+            Installer().enroll("https://vpn.example", "server-7", "key:once")
         enroll.assert_not_called()
         self.assertEqual(self.commands, [])
 
-    def test_upgrade_replaces_the_agent(self):
+    def test_upgrade_replaces_the_agent_and_lets_it_write_its_units(self):
         self.paths["agent"].mkdir()
         (self.paths["agent"] / "host.py").write_text("old = 1\n")
         with patch.object(ControlPlane, "fetch_agent", return_value=b"new = 2\n"):
-            result = Spoke().upgrade(dict(CONFIG))
+            result = Installer().upgrade(dict(CONFIG), Path("/etc/internal-vpn/host.json"))
         self.assertTrue(result["changed"])
         self.assertEqual((self.paths["agent"] / "host.py").read_text(), "new = 2\n")
+        agent_path = str(self.paths["agent"] / "host.py")
+        self.assertEqual(
+            self.commands,
+            [("/usr/bin/python3", agent_path, "units", "--config", "/etc/internal-vpn/host.json")],
+        )
+
+    def test_the_hub_enrolls_with_a_listen_port_and_a_wake_unit(self):
+        wake = "/home/frappe/bench/sites/vpn.example/internal_vpn/wake"
+        response = {k: v for k, v in self.response.items() if k != "hub_public_key"}
+        with patch.object(ControlPlane, "enroll", return_value=response) as enroll:
+            Installer().enroll("https://vpn.example", "hub-1", "key:once", wake=wake)
+        enroll.assert_called_once_with(key(5), hub=True)
+        self.assertIn("ListenPort = 51820\n", (self.paths["wireguard"] / "ivpn0.conf").read_text())
+        config = json.loads((self.paths["config"] / "host.json").read_text())
+        self.assertEqual((config["topology"], config["wake"]), ("hub", wake))
+        self.assertNotIn("hub_public_key", config)
+        service = (self.paths["units"] / "internal-vpn-update.service").read_text()
+        self.assertIn(
+            "ProtectHome=tmpfs\nBindReadOnlyPaths=-/home/frappe/bench/sites/vpn.example/internal_vpn\n",
+            service,
+        )
+        self.assertIn(f"PathChanged={wake}\n", (self.paths["units"] / "internal-vpn-update.path").read_text())
+        self.assertIn(("/usr/bin/systemctl", "restart", "internal-vpn-update.path"), self.commands)
+
+    def test_a_wake_file_must_be_a_plain_absolute_path(self):
+        for wake in ("relative/wake", "/a/../etc/wake", "/a b/wake", "/a\nExecStart=/bin/sh", "/a/%h"):
+            with (
+                self.subTest(wake=wake),
+                patch.object(ControlPlane, "enroll") as enroll,
+                self.assertRaises(ValueError),
+            ):
+                Installer().enroll("https://vpn.example", "hub-1", "key:once", wake=wake)
+            enroll.assert_not_called()
 
     def test_agent_download_must_be_python(self):
         response = io.BytesIO(b"<html>error</html>")

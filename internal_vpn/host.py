@@ -30,8 +30,9 @@ PEER_FIELDS = {"public_key", "address", "endpoint", "allowed_ips"}
 ACCESS_FIELDS = {"restricted", "services", "rules"}
 RULE_FIELDS = {"source", "destination", "ports"}
 ACCESS_TABLE = "inet internal_vpn_access"
-# Absolute paths, so a hub sudoers rule can name the exact commands.
-WG, NFT, SUDO = "/usr/bin/wg", "/usr/sbin/nft", "/usr/bin/sudo"
+# Absolute paths, so the agent never depends on PATH.
+WG, NFT, SYSTEMCTL, PYTHON = "/usr/bin/wg", "/usr/sbin/nft", "/usr/bin/systemctl", "/usr/bin/python3"
+HUB_PORT = 51820
 MAX_PEERS = 10000
 # Peers per `wg set` call, so a full hub fits in a few calls well under the kernel's argument limit.
 PEERS_PER_SET = 200
@@ -82,6 +83,17 @@ Unit=internal-vpn-update.service
 [Install]
 WantedBy=timers.target
 """
+# The hub's agent also runs as soon as the app writes this file after a change.
+WAKE_PATH = """[Unit]
+Description=Apply internal VPN membership as soon as it changes
+
+[Path]
+PathChanged={wake}
+Unit=internal-vpn-update.service
+
+[Install]
+WantedBy=paths.target
+"""
 # About 140 bytes per hub peer, so the response cap leaves room for MAX_PEERS.
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 
@@ -89,17 +101,16 @@ MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 class WireGuard:
     """The static parsers are shared with the VPN DocTypes."""
 
-    def __init__(self, interface: str, sudo: bool = False):
+    def __init__(self, interface: str):
         if not isinstance(interface, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,15}", interface):
             raise ValueError("Invalid local interface")
         self.interface = interface
-        self.prefix = (SUDO, "-n") if sudo else ()
 
     def execute(
         self, *command: str, timeout: int = 15, check: bool = True, input: str | None = None
     ) -> subprocess.CompletedProcess:
         return subprocess.run(
-            [*self.prefix, *command],
+            list(command),
             input=input,
             check=check,
             text=True,
@@ -244,13 +255,14 @@ class ControlPlane:
     def get_configuration(self) -> dict:
         return self._call("get_configuration", {})
 
-    def report(self, revision: int, digest: str | None, hub_ping: dict | None = None):
-        """Report the applied digest, or None when applying failed, with the spoke's ping to the hub."""
-        args = {"revision": revision, "success": digest is not None, "digest": digest, "hub_ping": hub_ping}
+    def report(self, revision: int, digest: str | None, **extra):
+        """Report the applied digest, or None when applying failed, with the spoke's ping to the hub or
+        the hub's handshakes."""
+        args = {"revision": revision, "success": digest is not None, "digest": digest, **extra}
         self._call("report", {**args, "agent": WireGuard.agent_digest()})
 
-    def enroll(self, public_key: str) -> dict:
-        return self._call("enroll", {"public_key": public_key})
+    def enroll(self, public_key: str, hub: bool) -> dict:
+        return self._call("enroll", {"public_key": public_key, "hub": hub})
 
     def fetch_agent(self) -> bytes:
         """This app's host.py, refused unless it is Python."""
@@ -276,10 +288,10 @@ class ControlPlane:
 class Host:
     """Apply public peers; provisioning owns the interface and private key."""
 
-    def __init__(self, config: dict, sudo: bool = False):
+    def __init__(self, config: dict):
         self.config = config
         self.stage = "configuration"
-        self.wireguard = WireGuard(config["interface"], sudo)
+        self.wireguard = WireGuard(config["interface"])
         self.subnet = WireGuard.parse_subnet(config["subnet"])
         self.address = WireGuard.parse_address(config["address"], self.subnet)
         self.public_key = WireGuard.validate_public_key(config["public_key"])
@@ -287,11 +299,35 @@ class Host:
 
     def update(self, state: Path) -> dict:
         control_plane = ControlPlane(self.config)
+        hub = self.config["topology"] == "hub"
 
         def report(revision, digest):
-            control_plane.report(revision, digest, self.hub_ping() if digest else None)
+            if hub:
+                control_plane.report(revision, digest, handshakes=self.read_handshakes() if digest else None)
+            else:
+                control_plane.report(revision, digest, hub_ping=self.hub_ping() if digest else None)
 
-        return self.converge(state, control_plane.get_configuration, report)
+        # systemd drops a wake that comes while the agent runs, so the agent runs again.
+        for _ in range(3):
+            woken = self.woken()
+            result = self.converge(state, control_plane.get_configuration, report)
+            if self.woken() == woken:
+                break
+        return result
+
+    def woken(self) -> int | None:
+        wake = self.config.get("wake")
+        try:
+            return Path(wake).stat().st_mtime_ns if wake else None
+        except OSError:
+            return None
+
+    def read_handshakes(self) -> dict[str, int] | None:
+        """None when `wg` cannot answer, so a broken read never stops the report."""
+        try:
+            return self.wireguard.handshakes()
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
 
     def hub_ping(self) -> dict | None:
         """One ping to the hub through the tunnel, the path engineers use. None when the probe cannot
@@ -507,31 +543,37 @@ class Host:
         return {"reachable": result.returncode == 0, "rtt_ms": float(match[1]) if match else None}
 
 
-class Spoke:
-    """Enrollment and upgrade of a spoke. Keys are made on the host; only the public key is sent."""
+class Installer:
+    """Enrollment and upgrade of a host. Keys are made on the host; only the public key is sent."""
 
     def __init__(self, interface: str = "ivpn0"):
         self.wireguard = WireGuard(interface)
         self.stage = "preflight"
 
-    def enroll(self, url: str, name: str, token: str, ca_file: str | None = None) -> dict:
+    def enroll(
+        self, url: str, name: str, token: str, ca_file: str | None = None, wake: str | None = None
+    ) -> dict:
+        """With `wake`, as the network's hub: it listens on HUB_PORT, and the app wakes its agent."""
         interface = self.wireguard.interface
         tunnel, config = WIREGUARD_DIR / f"{interface}.conf", CONFIG_DIR / "host.json"
         if tunnel.exists() or config.exists():
             raise ValueError("This host is already enrolled")
+        if wake is not None:
+            self.validate_wake(wake)
         control_plane = ControlPlane({"url": url, "name": name, "token": token, "ca_file": ca_file})
         self.stage = "keys"
         private_key = self.wireguard.execute(WG, "genkey").stdout.strip()
         public_key = self.wireguard.execute(WG, "pubkey", input=private_key + "\n").stdout.strip()
         self.stage = "enroll"
-        result = control_plane.enroll(public_key)
+        result = control_plane.enroll(public_key, hub=wake is not None)
         subnet = WireGuard.parse_subnet(result["subnet"])
         address = WireGuard.parse_address(result["address"], subnet)
         self.stage = "files"
         CONFIG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+        listen = f"ListenPort = {HUB_PORT}\n" if wake else ""
         self.write(
             tunnel,
-            f"[Interface]\nPrivateKey = {private_key}\nAddress = {address}/{subnet.prefixlen}\n",
+            f"[Interface]\nPrivateKey = {private_key}\nAddress = {address}/{subnet.prefixlen}\n{listen}",
             0o600,
         )
         host = {
@@ -540,35 +582,65 @@ class Spoke:
             "address": str(address),
             "public_key": public_key,
             "interface": interface,
-            "topology": "spoke",
-            "hub_public_key": WireGuard.validate_public_key(result["hub_public_key"]),
+            "topology": "hub" if wake else "spoke",
             "url": url,
             "token": result["token"],
         }
+        if wake:
+            host["wake"] = wake
+        else:
+            host["hub_public_key"] = WireGuard.validate_public_key(result["hub_public_key"])
         if ca_file:
             host["ca_file"] = ca_file
         self.write(config, json.dumps(host, indent=2) + "\n", 0o600)
         self.write(AGENT_DIR / "host.py", Path(__file__).read_text(), 0o644)
-        self.write(UNIT_DIR / "internal-vpn-update.service", UPDATE_SERVICE, 0o644)
-        self.write(UNIT_DIR / "internal-vpn-update.timer", UPDATE_TIMER, 0o644)
         self.stage = "start"
-        for command in (
-            ("daemon-reload",),
-            ("enable", "--now", f"wg-quick@{interface}"),
-            ("enable", "--now", "internal-vpn-update.timer"),
-        ):
-            self.wireguard.execute("/usr/bin/systemctl", *command, timeout=60)
+        self.wireguard.execute(SYSTEMCTL, "enable", "--now", f"wg-quick@{interface}", timeout=60)
+        self.install_units(host)
         return {"name": name, "address": str(address), "enrolled": True}
 
-    def upgrade(self, config: dict) -> dict:
+    def install_units(self, config: dict):
+        """Write this agent's units for the host and (re)start them. Upgrade runs it from the new agent,
+        so a changed unit reaches enrolled hosts."""
+        self.stage = "units"
+        units = {"internal-vpn-update.service": UPDATE_SERVICE, "internal-vpn-update.timer": UPDATE_TIMER}
+        if config.get("wake"):
+            wake = self.validate_wake(config["wake"])
+            # The bench's home holds the wake file, which the agent reads to see a change made during a run.
+            units["internal-vpn-update.service"] = UPDATE_SERVICE.replace(
+                "ProtectHome=true\n", f"ProtectHome=tmpfs\nBindReadOnlyPaths=-{wake.parent}\n"
+            )
+            units["internal-vpn-update.path"] = WAKE_PATH.format(wake=wake)
+        for unit, text in units.items():
+            self.write(UNIT_DIR / unit, text, 0o644)
+        self.wireguard.execute(SYSTEMCTL, "daemon-reload", timeout=60)
+        for unit in units:
+            if not unit.endswith(".service"):
+                self.wireguard.execute(SYSTEMCTL, "enable", unit, timeout=60)
+                self.wireguard.execute(SYSTEMCTL, "restart", unit, timeout=60)
+
+    def upgrade(self, config: dict, config_path: Path) -> dict:
         self.stage = "fetch"
         raw = ControlPlane(config).fetch_agent()
         self.stage = "install"
         target = AGENT_DIR / "host.py"
         before = hashlib.sha256(target.read_bytes()).hexdigest() if target.exists() else None
         self.write(target, raw.decode(), 0o644)
+        self.stage = "units"
+        self.wireguard.execute(PYTHON, str(target), "units", "--config", str(config_path), timeout=120)
         after = hashlib.sha256(raw).hexdigest()
         return {"agent": after, "changed": before != after}
+
+    @staticmethod
+    def validate_wake(value) -> Path:
+        """It goes into a unit file, so only a plain absolute path."""
+        if (
+            not isinstance(value, str)
+            or not re.fullmatch(r"/[A-Za-z0-9._/-]+", value)
+            or "/../" in value + "/"
+        ):
+            raise ValueError("Invalid wake file")
+        return Path(value)
 
     @staticmethod
     def write(path: Path, text: str, mode: int):
@@ -592,13 +664,15 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     update = commands.add_parser("update", help="apply current membership")
     update.add_argument("--state", type=Path, required=True)
-    upgrade = commands.add_parser("upgrade", help="install this app's current agent")
-    for command in (update, upgrade):
+    upgrade = commands.add_parser("upgrade", help="install this app's current agent and its units")
+    units = commands.add_parser("units", help="install this agent's units")
+    for command in (update, upgrade, units):
         command.add_argument("--config", type=Path, required=True)
-    enroll = commands.add_parser("enroll", help="join the network as a spoke")
+    enroll = commands.add_parser("enroll", help="join the network")
     enroll.add_argument("--url", required=True)
     enroll.add_argument("--server", required=True)
     enroll.add_argument("--ca-file")
+    enroll.add_argument("--hub-wake", help="enroll as the hub; the app writes this file after each change")
     args = parser.parse_args()
 
     worker = None
@@ -606,20 +680,24 @@ def main():
         if os.geteuid() != 0:
             raise ValueError("Expected root")
         if args.command == "enroll":
-            worker = Spoke()
+            worker = Installer()
             worker.stage = "token"
             token = sys.stdin.readline().strip()
             if not token:
                 raise ValueError("Pipe the enrollment token on stdin")
-            result = worker.enroll(args.url, args.server, token, args.ca_file)
+            result = worker.enroll(args.url, args.server, token, args.ca_file, args.hub_wake)
         else:
             metadata = args.config.stat()
             if metadata.st_uid != 0 or metadata.st_mode & 0o077:
                 raise ValueError("Expected a root-only configuration")
             config = json.loads(args.config.read_text())
             if args.command == "upgrade":
-                worker = Spoke(config["interface"])
-                result = worker.upgrade(config)
+                worker = Installer(config["interface"])
+                result = worker.upgrade(config, args.config)
+            elif args.command == "units":
+                worker = Installer(config["interface"])
+                worker.install_units(config)
+                result = {"units": True}
             else:
                 worker = Host(config)
                 result = worker.update(args.state)

@@ -11,7 +11,7 @@ from frappe.utils import add_to_date, now_datetime
 from werkzeug.wrappers import Request
 
 from internal_vpn.host import Host, WireGuard
-from internal_vpn.internal_vpn.doctype.vpn_network.vpn_network import VPNNetwork, apply_hub
+from internal_vpn.internal_vpn.doctype.vpn_network.vpn_network import VPNNetwork
 from internal_vpn.internal_vpn.telemetry import Telemetry, send_telemetry
 
 IGNORE_TEST_RECORD_DEPENDENCIES = ["User", "VPN Server"]
@@ -76,7 +76,7 @@ class VPNRequests:
     def hub_configuration(self, actor=HUB):
         return self.call(actor, "VPN Server", self.hub.name, "get_configuration")
 
-    def report_hub(self):
+    def report_hub(self, **extra):
         snapshot = self.hub_configuration()
         self.call(
             HUB,
@@ -87,6 +87,7 @@ class VPNRequests:
             success=True,
             digest=WireGuard.digest(snapshot),
             agent=WireGuard.agent_digest(),
+            **extra,
         )
 
     def new_server(self, label="atlas"):
@@ -100,7 +101,7 @@ class VPNTestCase(VPNRequests, IntegrationTestCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        wakeup = patch.object(VPNNetwork, "enqueue_hub_apply")
+        wakeup = patch.object(VPNNetwork, "wake_hub")
         cls.wakeup = wakeup.start()
         cls.addClassCleanup(wakeup.stop)
         frappe.flags.mute_emails = True
@@ -228,51 +229,40 @@ class TestVPNNetwork(VPNTestCase):
         self.assertIn("VPN Engineer", frappe.get_roles(email))
         self.assertTrue(self.device(key(4), actor=email).name)
 
-    def test_hub_job_applies_and_records_reports(self):
+    def test_changes_wake_the_hub(self):
         self.device()
         self.assertEqual(self.wakeup.call_count, 1)
-        with (
-            tempfile.TemporaryDirectory() as state,
-            patch.object(Host, "apply") as apply,
-            patch.object(WireGuard, "handshakes", return_value={}),
-        ):
-            self.act("Administrator", apply_hub)
-            apply.assert_not_called()
-            with patch.dict(
-                frappe.conf, {"internal_vpn_interface": "ivpn0", "internal_vpn_state_dir": state}
-            ):
-                self.act("Administrator", apply_hub)
-                self.assertEqual(self.hub_status(), "Current")
-                self.assertEqual(len(apply.call_args.args[0]["peers"]), 1)
-                self.assertTrue((Path(state) / "revision.json").exists())
 
-                apply.side_effect = OSError("wg failed")
-                self.device(key(4))
-                self.act("Administrator", apply_hub)
-                self.assertEqual(self.hub_status(), "Failed")
-                failures = frappe.get_all("Error Log", {"method": "Internal VPN hub apply failed at apply"})
-                self.assertTrue(failures)
-
-    def test_hub_job_records_handshakes(self):
+    def test_the_hub_reports_its_peers_handshakes(self):
         device = self.device()
         atlas = self.server(SPOKE, key(2), label="atlas")
         now = int(time.time())
 
-        def run(seconds):
-            with (
-                tempfile.TemporaryDirectory() as state,
-                patch.dict(frappe.conf, {"internal_vpn_interface": "ivpn0", "internal_vpn_state_dir": state}),
-                patch.object(Host, "apply"),
-                patch.object(WireGuard, "handshakes", return_value={key(3): seconds, key(2): 0}),
-            ):
-                self.act("Administrator", apply_hub)
+        def report(seconds):
+            self.report_hub(handshakes={key(3): seconds, key(2): 0})
             return frappe.db.get_value("VPN Device", device.name, "last_handshake")
 
-        first = run(now)
+        first = report(now)
         self.assertLess(abs((first - now_datetime()).total_seconds()), 5)
         self.assertIsNone(frappe.db.get_value("VPN Server", atlas.name, "last_handshake"))
-        self.assertEqual(run(now + 30), first)
-        self.assertGreater(run(now + 120), first)
+        self.assertEqual(report(now + 30), first)
+        self.assertGreater(report(now + 120), first)
+        for actor, name, handshakes in (
+            (SPOKE, atlas.name, {key(3): now}),
+            (HUB, self.hub.name, {key(3): "now"}),
+            (HUB, self.hub.name, {key(3): -1}),
+        ):
+            with self.subTest(actor=actor, handshakes=handshakes), self.assertRaises(frappe.ValidationError):
+                self.call(
+                    actor,
+                    "VPN Server",
+                    name,
+                    "report",
+                    revision=self.revision(),
+                    success=False,
+                    agent=WireGuard.agent_digest(),
+                    handshakes=handshakes,
+                )
 
     def test_telemetry_needs_a_credential_from_its_source(self):
         datum = {
@@ -295,11 +285,15 @@ class TestVPNNetwork(VPNTestCase):
                 config.write_text('[telemetry]\nendpoint = "https://d.test"\ntoken = "p"\n')
                 self.assertEqual(Telemetry(network).credential(), ("https://d.test", "p"))
 
-    def test_telemetry_sends_counts_from_the_hub_interface(self):
+    def test_telemetry_sends_counts_from_the_hub(self):
         self.device()
         atlas = self.server(SPOKE, key(2), label="atlas")
         frappe.db.set_value("VPN Server", atlas.name, "hub_rtt_ms", 12.5)
-        now = int(time.time())
+        # As the hub last reported them: the laptop is connected, atlas is not.
+        frappe.db.set_value(
+            "VPN Device", {"public_key": key(3)}, "last_handshake", add_to_date(None, seconds=-10)
+        )
+        frappe.db.set_value("VPN Server", atlas.name, "last_handshake", add_to_date(None, seconds=-600))
         # Loopback has real kernel counters everywhere the tests run.
         datum = {
             "internal_vpn_datum_endpoint": "https://datum.example.test",
@@ -310,9 +304,6 @@ class TestVPNNetwork(VPNTestCase):
         def send():
             with (
                 patch.dict(frappe.conf, datum),
-                patch.object(
-                    WireGuard, "handshakes", return_value={key(3): now - 10, key(2): now - 600, key(9): now}
-                ),
                 patch("internal_vpn.internal_vpn.telemetry.make_post_request") as post,
             ):
                 self.act("Administrator", send_telemetry)

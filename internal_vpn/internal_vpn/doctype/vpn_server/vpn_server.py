@@ -1,4 +1,5 @@
 import re
+import shlex
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
@@ -9,7 +10,7 @@ from frappe.share import add_docshare
 from frappe.utils import add_to_date, get_datetime, get_url, now_datetime
 
 import internal_vpn.host
-from internal_vpn.host import WireGuard
+from internal_vpn.host import MAX_PEERS, WireGuard
 from internal_vpn.internal_vpn.doctype.vpn_network.vpn_network import VPNMember, VPNNetwork
 
 ENROLL_MINUTES = 30
@@ -121,6 +122,10 @@ class VPNServer(VPNMember):
             f"printf '%s\\n' '{token}' | "
             f"sudo python3 /tmp/ivpn-host.py enroll --url {url} --server {self.name}"
         )
+        # Until the network has a hub, a server enrolls as the hub, on this site's own machine.
+        enrollment["hub"] = not frappe.db.get_single_value("VPN Network", "hub")
+        if enrollment["hub"]:
+            command += f" --hub-wake {shlex.quote(str(VPNNetwork.get_wake_path()))}"
         self.set_onload("enrollment", {**enrollment, "command": command})
 
     def create_host_user(self) -> str:
@@ -156,11 +161,14 @@ class VPNServer(VPNMember):
         return f"{user.api_key}:{secret}"
 
     @frappe.whitelist(methods=["POST"])
-    def enroll(self, public_key: str) -> dict:
-        """Accept the host's public key once, before the window closes, and replace its token."""
+    def enroll(self, public_key: str, hub: bool = False) -> dict:
+        """Accept the host's public key once, before the window closes, and replace its token. The first
+        server enrolls as the hub; a manager then sets it as the network's hub."""
         self.check_permission("agent")
         network = self.load_locked()
-        if not network.hub or self.name == network.hub:
+        if hub and network.hub:
+            frappe.throw(_("The network already has a hub. Enroll this server as a spoke."))
+        if not hub and (not network.hub or self.name == network.hub):
             frappe.throw(_("Enroll spokes only, after the hub is set up"))
         if self.public_key:
             frappe.throw(_("This server is already enrolled. A manager can start a new enrollment."))
@@ -168,12 +176,12 @@ class VPNServer(VPNMember):
             frappe.throw(_("The enrollment window has closed. A manager can start a new enrollment."))
         self.public_key = public_key
         self.save(ignore_permissions=True)
-        return {
-            "subnet": network.subnet,
-            "address": self.address,
-            "hub_public_key": frappe.db.get_value("VPN Server", network.hub, "public_key", for_update=True),
-            "token": self.issue_token(),
-        }
+        result = {"subnet": network.subnet, "address": self.address, "token": self.issue_token()}
+        if not hub:
+            result["hub_public_key"] = frappe.db.get_value(
+                "VPN Server", network.hub, "public_key", for_update=True
+            )
+        return result
 
     @frappe.whitelist(methods=["GET"])
     def agent(self):
@@ -214,8 +222,10 @@ class VPNServer(VPNMember):
         agent: str,
         digest: str | None = None,
         hub_ping: dict | None = None,
+        handshakes: dict | None = None,
     ) -> dict:
-        """Record applied state. Status compares its digest with current membership."""
+        """Record applied state. Status compares its digest with current membership. The hub also sends
+        its peers' latest handshakes."""
         self.check_permission("agent")
         if revision < 1:
             frappe.throw(_("Expected a positive integer revision"))
@@ -223,8 +233,20 @@ class VPNServer(VPNMember):
             frappe.throw(_("Expected the applied configuration digest"))
         if hub_ping is not None and not self.is_hub_ping(hub_ping):
             frappe.throw(_("Expected the ping to the hub: reachable, and the round trip in milliseconds"))
-        self.record_report(self.load_locked(), revision, digest if success else None, agent, hub_ping)
+        network = self.load_locked()
+        if handshakes is not None and (self.name != network.hub or not self.is_handshakes(handshakes)):
+            frappe.throw(_("Expected the hub's latest handshake per peer key, in Unix seconds"))
+        self.record_report(network, revision, digest if success else None, agent, hub_ping)
+        if handshakes:
+            network.record_handshakes(handshakes)
         return {"accepted": True}
+
+    @staticmethod
+    def is_handshakes(handshakes: dict) -> bool:
+        return len(handshakes) <= MAX_PEERS and all(
+            isinstance(key, str) and type(seconds) is int and seconds >= 0
+            for key, seconds in handshakes.items()
+        )
 
     @staticmethod
     def is_hub_ping(ping: dict) -> bool:
@@ -243,8 +265,8 @@ class VPNServer(VPNMember):
         agent: str | None = None,
         hub_ping: dict | None = None,
     ):
-        """Record what the host applied; None means applying failed. A spoke sends the digest of its
-        agent; the hub runs the app's own code."""
+        """Record what the host applied; None means applying failed. Every host sends the digest of its
+        agent."""
         if not (self.reported_revision or 0) <= revision <= network.revision:
             frappe.throw(_("Report revision is out of order"))
         self.db_set(
@@ -253,7 +275,7 @@ class VPNServer(VPNMember):
                 "apply_success": digest is not None,
                 "reported_digest": digest,
                 "reported_at": now_datetime(),
-                "agent_outdated": self.name != network.hub and agent != WireGuard.agent_digest(),
+                "agent_outdated": agent != WireGuard.agent_digest(),
                 "hub_rtt_ms": (hub_ping or {}).get("rtt_ms") or 0,
                 "hub_unreachable": bool(hub_ping) and not hub_ping["reachable"],
             },

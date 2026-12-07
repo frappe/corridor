@@ -1,3 +1,4 @@
+import time
 from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -9,7 +10,7 @@ from frappe.query_builder import DocType
 from frappe.query_builder.functions import Min
 from frappe.utils import add_to_date, cint, convert_utc_to_system_timezone, get_datetime, now_datetime
 
-from internal_vpn.host import MAX_PEERS, Host, WireGuard
+from internal_vpn.host import MAX_PEERS, WireGuard
 from internal_vpn.internal_vpn.telemetry import Telemetry
 
 MEMBER_ROLES = {"VPN Server": "VPN Host", "VPN Device": "VPN Engineer"}
@@ -79,7 +80,7 @@ class VPNNetwork(Document):
         ):
             self.revision = cint(self.revision) + 1
             self.hub_digest = None
-            self.enqueue_hub_apply()
+            self.wake_hub()
 
     def on_update(self):
         if self.has_value_changed("revision") or self.has_value_changed("stale_minutes"):
@@ -135,7 +136,7 @@ class VPNNetwork(Document):
     def advance_revision(self) -> int:
         self.db_set({"revision": cint(self.revision) + 1, "hub_digest": None}, update_modified=False)
         if self.hub:
-            self.enqueue_hub_apply()
+            self.wake_hub()
         self.refresh_statuses()
         return self.revision
 
@@ -183,10 +184,20 @@ class VPNNetwork(Document):
         return "Pending"
 
     @staticmethod
-    def enqueue_hub_apply():
-        """Apply on the hub after commit. The scheduled run catches anything missed."""
-        if frappe.conf.get("internal_vpn_interface"):
-            frappe.enqueue(apply_hub, queue="short", enqueue_after_commit=True)
+    def wake_hub():
+        """After commit, tell the hub's agent to apply: a root systemd path unit watches this file.
+        The agent's timer catches anything missed."""
+        frappe.db.after_commit.add(VPNNetwork.write_wake)
+
+    @staticmethod
+    def write_wake():
+        path = VPNNetwork.get_wake_path()
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(str(time.time_ns()))  # a new value, so the path unit and the agent both see it
+
+    @staticmethod
+    def get_wake_path() -> Path:
+        return Path(frappe.get_site_path("internal_vpn", "wake")).absolute()
 
     @staticmethod
     def is_eligible(user: str, doctype: str) -> bool:
@@ -401,26 +412,6 @@ class VPNNetwork(Document):
         ):
             self.advance_revision()
 
-    def apply_on_hub(self):
-        """Apply membership to the hub's own interface. Only the hub's site has `internal_vpn_interface`."""
-        interface = frappe.conf.get("internal_vpn_interface")
-        if not interface or not self.hub:
-            return
-        hub = frappe.get_doc("VPN Server", self.hub, for_update=True)
-        config = {"name": hub.name, "address": hub.address, "public_key": hub.public_key}
-        host = Host({**config, "interface": interface, "subnet": self.subnet, "topology": "hub"}, sudo=True)
-        state = Path(frappe.conf.get("internal_vpn_state_dir") or "/var/lib/internal-vpn")
-        try:
-            host.converge(
-                state,
-                lambda: self.get_configuration(hub),
-                lambda revision, digest: hub.record_report(self, revision, digest),
-            )
-            host.stage = "handshakes"
-            self.record_handshakes(host.wireguard.handshakes())
-        except Exception:  # noqa: BLE001 - keep the recorded failure report instead of rolling it back
-            frappe.log_error(title=f"Internal VPN hub apply failed at {host.stage}")
-
 
 class VPNMember(Document):
     """A VPN Server or VPN Device. Its address is reused only after it is deleted and the hub has
@@ -479,10 +470,6 @@ class VPNMember(Document):
 
 def has_desk_access() -> bool:
     return bool(frappe.has_permission("VPN Device", "read") or frappe.has_permission("VPN Network", "read"))
-
-
-def apply_hub():
-    VPNNetwork.load_locked().apply_on_hub()
 
 
 def end_onboarding_sessions():

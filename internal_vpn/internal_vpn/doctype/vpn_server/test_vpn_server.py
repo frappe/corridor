@@ -12,6 +12,7 @@ from internal_vpn.internal_vpn.doctype.vpn_network.test_vpn_network import (
     VPNTestCase,
     key,
 )
+from internal_vpn.internal_vpn.doctype.vpn_network.vpn_network import VPNNetwork
 
 IGNORE_TEST_RECORD_DEPENDENCIES = ["User", "VPN Server"]
 
@@ -163,6 +164,23 @@ class TestVPNServer(VPNTestCase):
                 enrollment = self.enrollment(server.name)
                 self.assertNotIn("command", enrollment)
                 self.assertIn("host_name", enrollment["error"])
+
+    def test_the_first_server_enrolls_as_the_hub(self):
+        """Until the network has a hub, the command enrolls the server as one, woken by this site."""
+        frappe.db.set_single_value("VPN Network", "hub", None)
+        server = self.new_server(label="hub-2")
+        command = self.enrollment(server.name)["command"]
+        self.assertTrue(command.endswith(f" --hub-wake {VPNNetwork.get_wake_path()}"))
+        with self.assertRaises(frappe.ValidationError):
+            self.call(server.user, "VPN Server", server.name, "enroll", public_key=key(7))
+        result = self.call(server.user, "VPN Server", server.name, "enroll", public_key=key(7), hub=True)
+        self.assertEqual(set(result), {"subnet", "address", "token"})
+
+        spoke = self.new_server(label="atlas")
+        frappe.db.set_single_value("VPN Network", "hub", self.hub.name)
+        self.assertNotIn("--hub-wake", self.enrollment(spoke.name)["command"])
+        with self.assertRaises(frappe.ValidationError):
+            self.call(spoke.user, "VPN Server", spoke.name, "enroll", public_key=key(8), hub=True)
 
     def test_enrollment_is_refused_late_for_the_hub_and_restarts_on_request(self):
         server = self.new_server()

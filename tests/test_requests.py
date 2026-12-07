@@ -37,7 +37,7 @@ SITE = os.environ.get("VPN_TEST_SITE")
 class MembershipTests(VPNRequests, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        wakeup = patch.object(VPNNetwork, "enqueue_hub_apply")
+        wakeup = patch.object(VPNNetwork, "wake_hub")
         cls.wakeup = wakeup.start()
         cls.addClassCleanup(wakeup.stop)
         frappe.init(SITE, sites_path=SITES)

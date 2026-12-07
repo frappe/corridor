@@ -7,11 +7,10 @@ from frappe import _
 from frappe.integrations.utils import make_post_request
 from frappe.query_builder import DocType
 from frappe.query_builder.functions import Count, Max, Sum
-from frappe.utils import cint, get_bench_path
+from frappe.utils import add_to_date, cint, get_bench_path, now_datetime
 
-from internal_vpn.host import WireGuard
-
-CONNECTED_SECONDS = 180
+# The hub reports handshakes at least once a minute, and an active peer handshakes every 2 minutes.
+CONNECTED_SECONDS = 240
 KINDS = {"VPN Server": "server", "VPN Device": "device"}
 
 
@@ -55,9 +54,8 @@ class Telemetry:
 
     def samples(self) -> list[dict]:
         """Counts only: no series per server or device."""
-        interface = frappe.conf.get("internal_vpn_interface")
-        self.add_peers(WireGuard(interface, sudo=True).handshakes())
-        self.add_traffic(interface)
+        self.add_peers()
+        self.add_traffic(frappe.conf.get("internal_vpn_interface"))
         self.add_statuses()
         self.add_hub_pings()
         return self.rows
@@ -65,18 +63,15 @@ class Telemetry:
     def add(self, metric: str, value: float, **labels: str):
         self.rows.append({"metric": metric, "value": value, "ts": self.now.isoformat(), "labels": labels})
 
-    def add_peers(self, handshakes: dict[str, int]):
-        """Peers on the hub's interface by kind, and those with a handshake in the last 3 minutes.
-        Spokes keep their tunnel alive, so a spoke without a recent handshake is disconnected."""
-        kinds = {
-            key: kind
-            for doctype, kind in KINDS.items()
-            for key in frappe.get_all(doctype, filters={"public_key": ("is", "set")}, pluck="public_key")
-        }
-        for kind in KINDS.values():
-            seen = [handshakes[key] for key in handshakes if kinds.get(key) == kind]
+    def add_peers(self):
+        """Enabled members by kind, and those whose latest handshake, as the hub last reported it, is
+        recent. Spokes keep their tunnel alive, so a spoke without a recent handshake is disconnected."""
+        deadline = add_to_date(now_datetime(), seconds=-CONNECTED_SECONDS)
+        for doctype, kind in KINDS.items():
+            filters = {"enabled": 1, "public_key": ("is", "set"), "name": ("!=", self.network.hub)}
+            seen = frappe.get_all(doctype, filters=filters, pluck="last_handshake")
             self.add("internal_vpn_peers", len(seen), kind=kind)
-            connected = sum(self.now.timestamp() - seconds < CONNECTED_SECONDS for seconds in seen)
+            connected = sum(bool(handshake) and handshake > deadline for handshake in seen)
             self.add("internal_vpn_peers_connected", connected, kind=kind)
 
     def add_traffic(self, interface: str):
