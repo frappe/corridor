@@ -1,4 +1,4 @@
-# Internal VPN
+# Corridor
 
 A Frappe app that runs a hub-and-spoke WireGuard network for internal servers and engineer devices ([frappe/central#641](https://github.com/frappe/central/issues/641)). Not in production yet.
 
@@ -7,7 +7,7 @@ Engineer devices --WireGuard--> Hub --WireGuard--> Servers (Central, Atlas, Carg
 ```
 
 - The app runs on the hub and owns membership. It never sees a private key and needs no sudo.
-- Every host runs `host.py` as root. It fetches its configuration, applies it to `ivpn0` and reports back. On the hub it runs at once after each change, and every minute on all hosts.
+- Every host runs `host.py` as root. It fetches its configuration, applies it to `cor0` and reports back. On the hub it runs at once after each change, and every minute on all hosts.
 - Revoking a member takes effect when the hub applies it.
 - The VPN adds reachability only. Services keep their own login.
 
@@ -15,16 +15,16 @@ Engineer devices --WireGuard--> Hub --WireGuard--> Servers (Central, Atlas, Carg
 
 | Path | Purpose |
 | --- | --- |
-| `internal_vpn/internal_vpn/doctype/vpn_network` | Network settings (Single): subnet, hub, revisions, addresses, server statuses, invitations |
-| `internal_vpn/internal_vpn/doctype/vpn_server` | A hub or service host: enrollment, reports, status |
-| `internal_vpn/internal_vpn/doctype/vpn_device` | An engineer's device and its configuration |
-| `internal_vpn/internal_vpn/doctype/vpn_access` | One engineer's access to one server, optionally on some ports |
-| `internal_vpn/internal_vpn/membership.py` | Active members, and the configuration each host applies |
-| `internal_vpn/internal_vpn/request_check.py` | Who reaches the site: guests only sign-in, VPN-only staff only over the VPN |
-| `internal_vpn/internal_vpn/checklist.py` | The setup checklist on VPN Network |
-| `internal_vpn/internal_vpn/invitations.py` | Pending engineer invitations and the state of their emails |
-| `internal_vpn/internal_vpn/telemetry.py` | Optional VPN health counts for Datum |
-| `internal_vpn/host.py` | The host agent: `enroll`, `update`, `upgrade`. Standard library only |
+| `corridor/corridor/doctype/vpn_network` | Network settings (Single): subnet, hub, revisions, addresses, server statuses, invitations |
+| `corridor/corridor/doctype/vpn_server` | A hub or service host: enrollment, reports, status |
+| `corridor/corridor/doctype/vpn_device` | An engineer's device and its configuration |
+| `corridor/corridor/doctype/vpn_access` | One engineer's access to one server, optionally on some ports |
+| `corridor/corridor/membership.py` | Active members, and the configuration each host applies |
+| `corridor/corridor/request_check.py` | Who reaches the site: guests only sign-in, VPN-only staff only over the VPN |
+| `corridor/corridor/checklist.py` | The setup checklist on VPN Network |
+| `corridor/corridor/invitations.py` | Pending engineer invitations and the state of their emails |
+| `corridor/corridor/telemetry.py` | Optional VPN health counts for Datum |
+| `corridor/host.py` | The host agent: `enroll`, `update`, `upgrade`. Standard library only |
 | `deploy/` | The [host guide](deploy/README.md) |
 
 ## Roles
@@ -47,8 +47,8 @@ The hub allows servers to reach each other and devices to reach servers. Nothing
 ## Tests
 
 ```sh
-bench --site <test site> run-tests --app internal_vpn
+bench --site <test site> run-tests --app corridor
 PYTHONPATH=.:tests python -m unittest discover -s tests
 ```
 
-The first runs the DocType tests. The second needs a bench Python, and runs the tests that need real HTTP and several connections. Set `VPN_TEST_SITE` and an absolute `VPN_TEST_SITES_PATH` to a throwaway site with `internal_vpn_test_site: 1`; both wipe VPN records. The host agent tests need no site.
+The first runs the DocType tests. The second needs a bench Python, and runs the tests that need real HTTP and several connections. Set `VPN_TEST_SITE` and an absolute `VPN_TEST_SITES_PATH` to a throwaway site with `corridor_test_site: 1`; both wipe VPN records. The host agent tests need no site.

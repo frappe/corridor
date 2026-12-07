@@ -1,4 +1,4 @@
-# Internal VPN guide
+# Corridor guide
 
 Read [README.md](README.md) first.
 
@@ -14,7 +14,7 @@ Read [README.md](README.md) first.
 - After the lock, read with `for_update`. Pilot turns MariaDB snapshot isolation off, so a plain read can return data from before the lock.
 - Use Frappe APIs and hooks over our own mechanisms, and the query builder instead of raw SQL.
 - Keep comments and docstrings short. Do not put comments or docstrings at the top of a file.
-- Run `uvx ruff format` and `uvx ruff check`, the DocType tests with `bench run-tests --app internal_vpn`, and the tests in `tests/`. Put a new test in a DocType's `IntegrationTestCase` unless it needs real HTTP or several connections.
+- Run `uvx ruff format` and `uvx ruff check`, the DocType tests with `bench run-tests --app corridor`, and the tests in `tests/`. Put a new test in a DocType's `IntegrationTestCase` unless it needs real HTTP or several connections.
 
 ## Docs
 
