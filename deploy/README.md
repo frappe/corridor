@@ -34,7 +34,7 @@ Keep `/var/lib/corridor` on every host. Its revision watermark rejects stale dat
 | --- | --- |
 | Add an engineer | **Invite Engineer** on VPN Network. The engineer accepts the email, creates a VPN Device and imports the configuration it downloads. |
 | Revoke | Clear **Enabled** on the member, or disable the user or remove their VPN role. |
-| Watch | The VPN Server list shows each server's status, and **VPN Server Health** emails managers when one turns Failed or Stale and when it recovers. The VPN Device list shows when each device last connected. |
+| Watch | The VPN Server list shows each server's status, and **VPN Server Health** notifies managers in Desk when one turns Failed or Stale and when it recovers. The VPN Device list shows when each device last connected. |
 | Limit access | Create a VPN Access record per engineer and server, then turn on **Access Control**. Until then, every device reaches every server. |
 | Free an address | Delete a disabled member after the hub applies the change. |
 | Rotate a key | Device: **New Configuration**. Spoke: **New Enrollment**, then on the spoke run `sudo systemctl disable --now corridor-update.timer wg-quick@cor0`, remove `/etc/wireguard/cor0.conf` and `/etc/corridor/host.json`, and run the new command. Hub: change **WireGuard Public Key**, install the new key on `cor0`, and update `hub_public_key` on every spoke. |
