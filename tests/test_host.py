@@ -465,7 +465,9 @@ class InstallerTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.entrance = root / "nginx" / "corridor-desk.conf"
-        for attribute, value in (("ENTRANCE", self.entrance), ("NGINX", sys.executable)):
+        # Tools found at these paths are installed: an existing file stands in for each.
+        tools = (("NGINX", sys.executable), ("WG", sys.executable), ("NFT", sys.executable))
+        for attribute, value in (("ENTRANCE", self.entrance), *tools):
             patcher = patch.object(agent, attribute, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -632,6 +634,51 @@ class InstallerTests(unittest.TestCase):
         self.assertLess(
             self.commands.index((sys.executable, "-t")),
             self.commands.index(("/usr/bin/systemctl", "reload", "nginx")),
+        )
+
+    def test_enroll_installs_missing_tools_with_apt_first(self):
+        missing = {"WG": "/nonexistent/wg", "NFT": "/nonexistent/nft", "APT_GET": sys.executable}
+        apt = ("/usr/bin/env", "DEBIAN_FRONTEND=noninteractive", sys.executable)
+        for hub, packages in ((False, ("wireguard-tools",)), (True, ("wireguard-tools", "nftables"))):
+            with self.subTest(hub=hub), patch.multiple(agent, **missing):
+                self.commands.clear()
+                with (
+                    patch.object(ControlPlane, "enroll", side_effect=OSError) as enroll,
+                    self.assertRaises(OSError),
+                ):
+                    Installer().enroll(
+                        "http://127.0.0.1:8000" if hub else "https://vpn.example",
+                        "server-7",
+                        "key:once",
+                        **({"wake": self.wake, "site": "vpn.example"} if hub else {}),
+                    )
+                self.assertEqual(
+                    self.commands[:2], [(*apt, "update", "-q"), (*apt, "install", "-y", "-q", *packages)]
+                )
+                enroll.assert_called_once()
+
+    def test_missing_tools_without_apt_are_named(self):
+        argv = ["host.py", "enroll", "--url", "https://vpn.example", "--server", "server-7"]
+        output = io.StringIO()
+        with (
+            patch.multiple(agent, WG="/nonexistent/wg", APT_GET="/nonexistent/apt-get"),
+            patch.object(ControlPlane, "enroll") as enroll,
+            patch("sys.argv", argv),
+            patch("sys.stdin", io.StringIO("key:once\n")),
+            patch("sys.stdout", output),
+            patch("os.geteuid", return_value=0),
+            self.assertRaises(SystemExit),
+        ):
+            main()
+        enroll.assert_not_called()
+        self.assertEqual(
+            json.loads(output.getvalue()),
+            {
+                "ok": False,
+                "error": "enroll failed",
+                "stage": "tools",
+                "detail": "Install wireguard-tools, then run this again",
+            },
         )
 
     def test_nginx_must_accept_the_entrance(self):

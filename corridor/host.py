@@ -33,7 +33,7 @@ RULE_FIELDS = {"source", "destination", "ports"}
 ACCESS_TABLE = "inet corridor_access"
 # Absolute paths, so the agent never depends on PATH.
 WG, NFT, SYSTEMCTL, PYTHON = "/usr/bin/wg", "/usr/sbin/nft", "/usr/bin/systemctl", "/usr/bin/python3"
-IP, SYSCTL, NGINX = "/usr/sbin/ip", "/usr/sbin/sysctl", "/usr/sbin/nginx"
+IP, SYSCTL, NGINX, APT_GET = "/usr/sbin/ip", "/usr/sbin/sysctl", "/usr/sbin/nginx", "/usr/bin/apt-get"
 HUB_PORT = 51820
 MAX_PEERS = 10000
 # Peers per `wg set` call, so a full hub fits in a few calls well under the kernel's argument limit.
@@ -211,6 +211,10 @@ server {
 """)
 # About 140 bytes per hub peer, so the response cap leaves room for MAX_PEERS.
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+
+
+class MissingRequirement(ValueError):
+    """Something the host must provide. Its message holds no secrets, so the CLI prints it."""
 
 
 class WireGuard:
@@ -702,8 +706,7 @@ class Installer:
             raise ValueError("This host is already enrolled")
         if wake is not None:
             self.get_bench(self.validate_wake(wake), site)
-            if not Path(NGINX).exists():
-                raise ValueError("The hub serves the VPN Desk entrance with nginx")
+        self.install_tools(hub=wake is not None)
         control_plane = ControlPlane(
             {"url": url, "name": name, "token": token, "ca_file": ca_file, "site": site}
         )
@@ -751,6 +754,23 @@ class Installer:
         if wake:
             self.install_entrance(host)
         return {"name": name, "address": str(address), "enrolled": True}
+
+    def install_tools(self, hub: bool):
+        """Install missing WireGuard and nftables with apt. nginx comes with the hub's bench."""
+        self.stage = "tools"
+        if hub and not Path(NGINX).exists():
+            raise MissingRequirement(
+                "The hub serves the VPN Desk entrance with nginx; run this on the bench's machine"
+            )
+        packages = {WG: "wireguard-tools", **({NFT: "nftables"} if hub else {})}
+        missing = [package for tool, package in packages.items() if not Path(tool).exists()]
+        if not missing:
+            return
+        if not Path(APT_GET).exists():
+            raise MissingRequirement(f"Install {' and '.join(missing)}, then run this again")
+        apt = ("/usr/bin/env", "DEBIAN_FRONTEND=noninteractive", APT_GET)
+        self.wireguard.execute(*apt, "update", "-q", timeout=300)
+        self.wireguard.execute(*apt, "install", "-y", "-q", *missing, timeout=600)
 
     def install_hub_system(self, interface: str, subnet: ipaddress.IPv4Network):
         """Forwarding, and the firewall, which loads before the tunnel so it never runs open."""
@@ -923,9 +943,12 @@ def main():
                 worker = Host(config)
                 result = worker.update(args.state)
         print(json.dumps(result))
-    except Exception:  # noqa: BLE001 - never expose credentials from command or HTTP errors
+    except Exception as error:  # noqa: BLE001 - never expose credentials from command or HTTP errors
         stage = worker.stage if worker is not None else "configuration"
-        print(json.dumps({"ok": False, "error": f"{args.command} failed", "stage": stage}))
+        failure = {"ok": False, "error": f"{args.command} failed", "stage": stage}
+        if isinstance(error, MissingRequirement):
+            failure["detail"] = str(error)
+        print(json.dumps(failure))
         raise SystemExit(1) from None
 
 

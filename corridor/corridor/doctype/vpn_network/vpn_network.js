@@ -14,7 +14,8 @@ class VPNNetworkForm {
 
 	refresh() {
 		const frm = this.frm;
-		frm.set_intro("");
+		frappe.realtime.off("corridor_hub_reported");
+		frappe.realtime.on("corridor_hub_reported", () => this.render_setup());
 		frm.set_query("hub", () => ({ filters: { enabled: 1 } }));
 		this.render_setup();
 		this.render_invitations();
@@ -35,6 +36,7 @@ class VPNNetworkForm {
 		const frm = this.frm;
 		// The hub's problem stays in view after setup too.
 		const { problem } = steps.find((step) => step.key === "agent");
+		frm.set_intro("");
 		if (problem) frm.set_intro(__("The hub is {0}. See the VPN Server list.", [__(problem)]), "red");
 		const current = steps.find((step) => !step.done);
 		frm.toggle_display("setup_section", Boolean(current));
@@ -61,9 +63,11 @@ class VPNNetworkForm {
 		const problem = step.key === "agent" && this.get_hub_problem(step);
 		const hints = {
 			subnet: __("Set Subnet below and save."),
-			hub: step.server
-				? __("VPN Server {0} enrolled as the hub. Choose the public address that spokes and devices dial.", [step.server_label])
-				: __("Create a VPN Server for the hub and run its enrollment command as root on the machine that runs this site."),
+			hub: !step.server
+				? __("Create a VPN Server for the hub and run its enrollment command as root on the machine that runs this site.")
+				: step.endpoints?.length
+					? __("VPN Server {0} enrolled as the hub. Choose the public address that spokes and devices dial.", [step.server_label])
+					: __("VPN Server {0} enrolled as the hub, but found no public address of its own, as behind NAT. Use Set as Hub, then set Hub Endpoint below to its public address with port 51820, and save.", [step.server_label]),
 			agent: problem || __("Waiting for the hub's agent to report. Its first run follows enrollment within a minute."),
 			entrance: __("The hub's agent serves Desk at {0}. From a VPN Device, open it and sign in.", [step.url]),
 			vpn_only: __("Staff then reach Desk only over the VPN. Set VPN-Only Desk below and save."),
@@ -72,6 +76,8 @@ class VPNNetworkForm {
 		hint.text(hints[step.key]).addClass(problem ? "text-danger" : "text-muted");
 		if (step.key === "hub" && !step.server)
 			button(__("New VPN Server"), () => frappe.new_doc("VPN Server"));
+		if (step.key === "hub" && step.server && !step.endpoints?.length)
+			button(__("Set as Hub"), () => frm.set_value("hub", step.server).then(() => frm.scroll_to_field("hub_endpoint")));
 		for (const endpoint of step.endpoints || [])
 			button(__("Use {0}", [endpoint]), () => {
 				frm.set_value({ hub: step.server, hub_endpoint: endpoint }).then(() => frm.save());

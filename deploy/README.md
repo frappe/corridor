@@ -4,8 +4,8 @@ Every host runs `host.py` as root. A VPN Server's form shows a one-time enrollme
 
 ## Prerequisites
 
-- Every host: systemd, Python 3.10+, `curl` and `wireguard-tools`.
-- Hub: the machine that runs this site's bench, with nginx, `nftables`, a public address and UDP 51820 open inbound. Engineers on IPv4-only networks cannot reach an IPv6-only hub.
+- Every host: systemd, Python 3.10+ and `curl`. Enrollment installs `wireguard-tools`, and `nftables` on the hub, with `apt-get` when they are missing.
+- Hub: the machine that runs this site's bench, with nginx, a public address and UDP 51820 open inbound. Engineers on IPv4-only networks cannot reach an IPv6-only hub.
 - Spokes: HTTPS to this site outside the tunnel. This site's `host_name` config must be that HTTPS address.
 - Frappe Cloud: a paid image server for the hub. Run the commands as root in the server's **Web console**.
 
@@ -13,7 +13,7 @@ Every host runs `host.py` as root. A VPN Server's form shows a one-time enrollme
 
 1. On VPN Network, keep the subnet `100.100.0.0/20` (4,094 members) or set another inside `100.64.0.0/10`. It is fixed once members exist.
 2. Create a VPN Server for the hub and run its command as root on the machine that runs this site.
-3. On VPN Network, choose the hub address that spokes and devices dial.
+3. On VPN Network, choose the hub address that spokes and devices dial. Behind NAT, as on AWS, use **Set as Hub** and enter the public address as **Hub Endpoint**.
 
 The command makes the keys on the host and installs:
 

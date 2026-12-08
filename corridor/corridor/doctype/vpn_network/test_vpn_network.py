@@ -320,6 +320,13 @@ class TestVPNNetwork(VPNTestCase):
         self.assertEqual(candidate["server"], self.hub.name)
         self.assertEqual(candidate["endpoints"], ["203.0.113.10:51820", "[2001:db8::10]:51820"])
 
+    def test_a_hub_report_refreshes_open_network_forms(self):
+        from corridor.corridor.doctype.vpn_server.vpn_server import HUB_REPORTED
+
+        with patch("frappe.publish_realtime") as publish:
+            self.report_hub()
+        publish.assert_any_call(HUB_REPORTED, doctype="VPN Network", docname="VPN Network", after_commit=True)
+
     def test_changes_wake_the_hub(self):
         self.device()
         self.assertEqual(self.wakeup.call_count, 1)

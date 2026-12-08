@@ -16,6 +16,7 @@ from corridor.corridor.doctype.vpn_network.vpn_network import VPNMember, VPNNetw
 from corridor.host import MAX_PEERS, WireGuard
 
 ENROLL_MINUTES = 30
+HUB_REPORTED = "corridor_hub_reported"
 
 
 class VPNServer(VPNMember):
@@ -318,3 +319,7 @@ class VPNServer(VPNMember):
         if self.name == network.hub and digest is not None:
             network.release_addresses(revision)
         network.refresh_statuses(self.name)
+        if self.name == network.hub:  # an open VPN Network form refreshes its checklist
+            frappe.publish_realtime(
+                HUB_REPORTED, doctype=network.doctype, docname=network.name, after_commit=True
+            )
