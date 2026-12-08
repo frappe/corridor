@@ -78,7 +78,7 @@
       "default": "Not Enrolled",
       "read_only": 1,
       "in_standard_filter": 1,
-      "description": "Not Enrolled: its enrollment command has not run. Pending: it has not applied the latest change yet. Stale: its reports stopped. Never Reported: enrolled, but no report since."
+      "description": "Current once the host has applied the latest change, Pending while it applies one. For other statuses, the banner above says what to do."
     },
     {
       "fieldname": "last_handshake",
@@ -93,12 +93,14 @@
       "label": "Hub Round Trip (ms)",
       "fieldtype": "Float",
       "read_only": 1,
-      "description": "This server's ping to the hub through the tunnel, from its latest report. 0 when unknown."
+      "description": "This server's ping to the hub through the tunnel, from its latest report.",
+      "depends_on": "eval:doc.hub_rtt_ms"
     },
     {
       "fieldname": "hub_unreachable",
       "label": "Hub Unreachable",
       "fieldtype": "Check",
+      "hidden": 1,
       "read_only": 1,
       "description": "The latest ping to the hub through the tunnel got no answer."
     },

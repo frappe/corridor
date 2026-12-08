@@ -55,6 +55,8 @@ class VPNServerForm {
 			this.frm.set_intro(__("The host could not apply the latest change. On the host, read the agent's log: journalctl -u corridor-update"), "red");
 		else if (["Stale", "Never Reported"].includes(doc.status))
 			this.frm.set_intro(__("The host is not reporting. On the host, check the agent's timer: systemctl status corridor-update.timer"), "orange");
+		else if (doc.hub_unreachable)
+			this.frm.set_intro(__("This host cannot reach the hub through the tunnel. Check UDP 51820 to the hub and the host's firewall."), "orange");
 		else if (doc.wake_missing)
 			this.frm.set_intro(
 				__("The hub's agent cannot see the app's wake file, so changes reach the hub only on its one-minute timer. On the hub, set \"wake\" in /etc/corridor/host.json to {0} and run: sudo python3 /opt/corridor/host.py units --config /etc/corridor/host.json", [
