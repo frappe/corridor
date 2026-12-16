@@ -1,3 +1,4 @@
+import ipaddress
 from collections import defaultdict
 from functools import cached_property
 from typing import TYPE_CHECKING
@@ -39,7 +40,9 @@ class Membership:
         return cls(network, hub, dict(sorted(members.items())))
 
     @staticmethod
-    def get_members(doctype: str, role: str, names: list[str] | None, user=None) -> list[dict]:
+    def get_members(
+        doctype: str, role: str, names: list[str] | None, user=None, routes_only=False
+    ) -> list[dict]:
         member, users, has_role = DocType(doctype), DocType("User"), DocType("Has Role")
         owner = member[MEMBER_OWNERS[doctype]]
         owners_with_role = (
@@ -60,10 +63,12 @@ class Membership:
             frappe.qb.from_(member)
             .join(users)
             .on(users.name == owner)
-            .select(member.star)
+            .select(member.routed_addresses if routes_only else member.star)
             .where((member.enabled == 1) & is_eligible & member.public_key.isnotnull())
             .for_update()
         )
+        if routes_only:
+            query = query.where(member.routed_addresses.isnotnull())
         if names:
             query = query.where(member.name.isin(names))
         return query.run(as_dict=True)
@@ -94,12 +99,15 @@ class Membership:
             peers = []
             for name, peer in self.members.items():
                 if name != hub.name:
-                    # Devices reach a server's routed addresses through it.
                     routed = (peer.get("routed_addresses") or "").split()
                     allowed = ",".join(f"{address}/32" for address in (peer.address, *routed))
                     peers.append(entry(peer, None, allowed))
         elif member.doctype == "VPN Device":
-            active = network.get_routed_addresses(enabled=1, public_key=("is", "set"))
+            # Only servers the hub has as peers, so the device gets no route the hub would drop.
+            servers = self.get_members("VPN Server", MEMBER_ROLES["VPN Server"], None, routes_only=True)
+            active = sorted(
+                ipaddress.IPv4Address(ip) for row in servers for ip in row.routed_addresses.split()
+            )
             routed = [f"{address}/32" for address in active]
             peers = [entry(hub, network.hub_endpoint, ",".join([network.subnet, *routed]))]
         else:

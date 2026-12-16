@@ -153,10 +153,9 @@ class MembershipTests(VPNRequests, unittest.TestCase):
         frappe.set_user("Administrator")
         doc = frappe.get_doc("User", user)
         if exempt:
-            doc.append_roles("VPN Exempt")
+            doc.add_roles("VPN Exempt")
         else:
             doc.remove_roles("VPN Exempt")
-        doc.save()
         frappe.db.commit()  # HTTP requests use other connections  # nosemgrep
 
     @staticmethod
@@ -310,6 +309,12 @@ class MembershipTests(VPNRequests, unittest.TestCase):
         self.save_network(actor="Administrator", vpn_only_desk=1, vpn_only_log=1)
         self.assertEqual(self.session_users(), {MANAGER, ENGINEER, HUB})
         self.save_network(actor="Administrator", vpn_only_log=0)
+        self.assertEqual(self.session_users(), {ENGINEER, HUB})
+
+        self.save_network(actor="Administrator", vpn_only_desk=0)
+        self.add_session(MANAGER)
+        frappe.db.commit()  # nosemgrep
+        self.save_network(actor="Administrator", vpn_only_desk=1)
         self.assertEqual(self.session_users(), {ENGINEER, HUB})
 
     def test_sessions_from_the_onboarding_window_end_with_it(self):
@@ -577,6 +582,7 @@ class MembershipTests(VPNRequests, unittest.TestCase):
         self.save_network(vpn_only_log=1)
         _, location, used = open_link(MANAGER, "203.0.113.9")
         self.assertTrue(used)
+        self.assertNotIn(self.hub.address, location)
 
     def guest(self, method, path, cookies=None, **options):
         records = []

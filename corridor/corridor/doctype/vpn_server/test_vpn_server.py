@@ -33,37 +33,41 @@ class TestVPNServer(VPNTestCase):
     def test_routed_addresses_are_checked_and_reach_the_hub_and_devices(self):
         service = self.server(SPOKE, key(2))
         revision = frappe.db.get_single_value("VPN Network", "revision")
-        routed = "203.0.113.11, 203.0.113.10\n203.0.113.10"
+        routed = "11.0.0.11, 11.0.0.10\n11.0.0.10"
         service = self.update("VPN Server", service.name, routed_addresses=routed)
-        self.assertEqual(service.routed_addresses, "203.0.113.10\n203.0.113.11")
+        self.assertEqual(service.routed_addresses, "11.0.0.10\n11.0.0.11")
         self.assertEqual(frappe.db.get_single_value("VPN Network", "revision"), revision + 1)
 
         network = frappe.get_doc("VPN Network")
         hub = network.get_configuration(frappe.get_doc("VPN Server", self.hub.name))
         (peer,) = [peer for peer in hub["peers"] if peer["address"] == service.address]
-        self.assertEqual(peer["allowed_ips"], f"{service.address}/32,203.0.113.10/32,203.0.113.11/32")
-        device = network.get_configuration(self.device())
-        self.assertEqual(
-            device["peers"][0]["allowed_ips"], f"{network.subnet},203.0.113.10/32,203.0.113.11/32"
-        )
+        self.assertEqual(peer["allowed_ips"], f"{service.address}/32,11.0.0.10/32,11.0.0.11/32")
+        device = self.device()
+        allowed = network.get_configuration(device)["peers"][0]["allowed_ips"]
+        self.assertEqual(allowed, f"{network.subnet},11.0.0.10/32,11.0.0.11/32")
+        frappe.db.set_value("User", service.user, "enabled", 0)
+        self.assertEqual(network.get_configuration(device)["peers"][0]["allowed_ips"], network.subnet)
+        frappe.db.set_value("User", service.user, "enabled", 1)
         self.update("VPN Server", service.name, enabled=0)
-        device = network.get_configuration(frappe.get_doc("VPN Device", {"owner": ENGINEER}))
-        self.assertEqual(device["peers"][0]["allowed_ips"], network.subnet)
+        self.assertEqual(network.get_configuration(device)["peers"][0]["allowed_ips"], network.subnet)
 
         other = self.server(None, key(5), label="other")
+        network = self.save_network(hub_endpoint="11.0.0.20:51820")
         refused = [
             (service.name, "127.0.0.1"),
             (service.name, "100.100.0.9"),
+            (service.name, "192.168.1.1"),
+            (service.name, "203.0.113.12"),
             (service.name, "not an address"),
-            (service.name, "192.0.2.1"),  # the hub's endpoint
-            (self.hub.name, "203.0.113.12"),
-            (other.name, "203.0.113.10"),
+            (service.name, network.hub_endpoint_host),
+            (self.hub.name, "11.0.0.12"),
+            (other.name, "11.0.0.10"),
         ]
         for name, value in refused:
             with self.subTest(value=value), self.assertRaises(frappe.ValidationError):
                 self.update("VPN Server", name, routed_addresses=value)
         with self.assertRaises(frappe.ValidationError):
-            self.save_network(hub_endpoint="203.0.113.10:51820")
+            self.save_network(hub_endpoint="11.0.0.10:51820")
 
     def test_service_credentials_are_scoped(self):
         service = self.server(SPOKE, key(2))

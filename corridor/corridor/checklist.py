@@ -43,10 +43,10 @@ class SetupChecklist:
             ),
             self.get_step(
                 "vpn_only",
-                _("Turn on VPN-Only Desk"),
+                _("Enforce VPN-Only Desk"),
                 bool(network.vpn_only_desk and not network.vpn_only_log),
             ),
-            self.get_step("guests", _("Deny guest requests"), network.guest_requests == "Deny"),
+            self.get_step("guests", _("Choose a guest policy"), network.guest_requests in ("Off", "Deny")),
         ]
 
     @property

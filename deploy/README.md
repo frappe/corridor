@@ -77,11 +77,11 @@ Devices pick up a change with **New Configuration**. While its VPN is up, a devi
 
 With **VPN-Only Desk** on, staff use this site only through the VPN Desk entrance: `https://<Desk Hostname or hub VPN address>` with **HTTPS Entrance** on, else `http://<hub VPN address>`. Administrator and managers are limited at once. An engineer is limited when their first device is older than **Onboarding Window (Minutes)**, so they can download its configuration first. Sign-in links opened outside the VPN send staff to the VPN Desk entrance, where they stay after signing in. Staff with a session on the public address see a page that moves them to the entrance, signed in, once the hub sees one of their devices connected, or when they click **I Am Connected**. That ends the public session.
 
-Users with **VPN Exempt** are never limited. Give it to service users that call this site from other servers with their API keys. Keep it off staff.
+Users with **VPN Exempt** are never limited, except Administrator. Give it only to service users that call this site from other servers with their API keys.
 
-Turn on **Log Only** first. Staff keep their access, and each request that VPN-Only Desk would refuse goes to `logs/corridor.staff.log`. Turn it off once the log shows only what you expect. That signs limited staff out, as turning on VPN-Only Desk does.
+Select **VPN-Only Desk** and **Log Only** together, then save. Saving VPN-Only Desk alone signs limited staff out. With Log Only, staff keep their access, and each request that VPN-Only Desk would refuse goes to `logs/corridor.staff.log`. Clear Log Only and save once the log shows only what you expect. That signs limited staff out.
 
-Ask engineers to bookmark the entrance. On the public address they sign in again with an email link.
+Ask engineers to bookmark the entrance. They sign in there with the site's usual sign-in method.
 
 The app trusts `X-Real-IP`, which only nginx sets: Pilot from the verified client, the entrance from the WireGuard peer. With Pilot's Cloudflare setting on, Pilot takes the client from `CF-Connecting-IP` on any connection from a Cloudflare address.
 
@@ -98,7 +98,7 @@ frappe.db.commit()
 
 ## Guest requests
 
-Visitors who are not signed in always reach Frappe's sign-in, invitations, `/api/method/ping`, `/assets/`, `/files/` and the hub's CA certificate. **Guest Requests** decides the rest. Off leaves them to the site, for a site that serves its own guests. Log, the default, passes them and writes them to `logs/corridor.guest.log`. Deny refuses them. Switch to Deny once the log shows only scanners. To switch back without Desk, set `guest_requests = "Log"` with the console snippet above.
+Visitors who are not signed in always reach Frappe's sign-in, invitations, `/api/method/ping`, `/assets/`, `/files/` and the hub's CA certificate. **Guest Requests** decides the rest. Off leaves them to the site, for a site that serves its own guests. Log, the default, passes them and writes them to `logs/corridor.guest.log`. Deny refuses them. On a site of its own, switch to Deny once the log shows only scanners. To switch back without Desk, set `guest_requests = "Log"` with the console snippet above.
 
 ## Telemetry
 

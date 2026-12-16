@@ -136,10 +136,12 @@ class VPNNetwork(Document):
         if hub.routed_addresses:
             frappe.throw(_("The hub cannot have routed addresses"))
         # A device routes these into its tunnel, so routing the hub's endpoint would loop it.
-        if self.get_hub_endpoint_host() in self.get_routed_addresses():
+        changed = self.hub != previous or self.has_value_changed("hub_endpoint")
+        if changed and self.hub_endpoint_host in self.get_routed_addresses():
             frappe.throw(_("A server routes the hub endpoint's address through the VPN"))
 
-    def get_hub_endpoint_host(self) -> str | None:
+    @property
+    def hub_endpoint_host(self) -> str | None:
         return urlsplit(f"//{self.hub_endpoint}").hostname if self.hub_endpoint else None
 
     @staticmethod
@@ -387,9 +389,10 @@ class VPNMember(Document):
             frappe.throw(_("This WireGuard key is already in use"), frappe.UniqueValidationError)
         if not self.enabled and self.name == network.hub:
             frappe.throw(_("The hub must stay enabled"))
+        return network
 
     def on_update(self):
-        if self.has_value_changed("enabled") or self.has_value_changed("public_key"):
+        if any(self.has_value_changed(field) for field in ("enabled", "public_key", "routed_addresses")):
             before = self.get_doc_before_save()
             is_joining = bool(
                 self.enabled and self.public_key and not (before and before.enabled and before.public_key)

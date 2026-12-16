@@ -276,7 +276,6 @@ server {
     server_name _;
     ssl_certificate $certificate;
     ssl_certificate_key $key;""")
-# About 140 bytes per hub peer and 70 per access rule, so MAX_PEERS and MAX_ACCESS_RULES stay far below it.
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 
 
@@ -357,13 +356,12 @@ class WireGuard:
 
     @staticmethod
     def parse_routed_address(value) -> ipaddress.IPv4Address:
-        """A server's own address that devices reach through the hub."""
         if not isinstance(value, str):
             raise TypeError("Expected an IPv4 address")
         address = ipaddress.IPv4Address(value)
-        special = address.is_loopback or address.is_multicast or address.is_link_local or address.is_reserved
-        if address in VPN_RANGE or address.is_unspecified or special:
-            raise ValueError(f"{address} cannot be routed through the VPN")
+        # A private address would also match the device's own network.
+        if not address.is_global or address.is_multicast:
+            raise ValueError(f"Use a public IPv4 address instead of {address}")
         return address
 
     @staticmethod
@@ -515,7 +513,7 @@ class ControlPlane:
             raw = response.read(MAX_RESPONSE_BYTES + 1)
         if len(raw) > MAX_RESPONSE_BYTES:
             raise MissingRequirement(
-                "The app's response is over 4 MiB. Check that the app and this agent are the same version."
+                "The app's response is over 4 MiB. Check routed addresses, members and grants."
             )
         return json.loads(raw)["message"]
 
@@ -760,27 +758,32 @@ class Host:
                 peer["address"]: [entry.removesuffix("/32") for entry in peer["allowed_ips"].split(",")[1:]]
                 for peer in snapshot["peers"]
             }
-            self.apply_routes([address for addresses in routed.values() for address in addresses])
-            self.apply_access(snapshot["access"], routed)
+            addresses = [address for targets in routed.values() for address in targets]
+            self.apply_routes(addresses)
+            self.apply_access(snapshot["access"], routed, addresses)
 
     def apply_routes(self, routed: list[str]):
         """Only packets from the tunnel use this table, so the hub's own traffic, WireGuard's included,
         keeps its usual routes."""
         interface, ip = self.wireguard.interface, (IP, "-4")
         rule = ("iif", interface, "lookup", ROUTE_TABLE)
-        if " ".join(rule) not in self.wireguard.execute(*ip, "rule", "show").stdout:
+        expected = [f"{ROUTE_PRIORITY}:", "from", "all", *rule]
+        if expected not in map(str.split, self.wireguard.execute(*ip, "rule", "show").stdout.splitlines()):
             self.wireguard.execute(*ip, "rule", "add", *rule, "priority", ROUTE_PRIORITY)
         # Until its first route, the table does not exist and listing it fails.
         shown = self.wireguard.execute(*ip, "route", "show", "table", ROUTE_TABLE, check=False)
         if shown.returncode and "does not exist" not in shown.stderr:
             raise ValueError("Could not list routed addresses")
-        live = {line.split()[0] for line in shown.stdout.splitlines()}
-        for address in sorted(live - set(routed)):
+        live = {parts[0]: parts[1:3] for parts in map(str.split, shown.stdout.splitlines()) if parts}
+        for address in sorted(live.keys() - set(routed)):
             self.wireguard.execute(*ip, "route", "del", address, "table", ROUTE_TABLE)
-        for address in sorted(set(routed) - live):
-            self.wireguard.execute(*ip, "route", "add", address, "dev", interface, "table", ROUTE_TABLE)
+        for address in sorted(set(routed)):
+            if live.get(address) != ["dev", interface]:
+                self.wireguard.execute(
+                    *ip, "route", "replace", address, "dev", interface, "table", ROUTE_TABLE
+                )
 
-    def apply_access(self, access: dict, routed: dict[str, list[str]]):
+    def apply_access(self, access: dict, routed: dict[str, list[str]], addresses: list[str]):
         """Replace the hub's member-to-member rules in one nft transaction. Servers reach each other,
         devices reach servers and their routed addresses (only granted ones when restricted), and nothing
         opens a device. When restricted, each grant also has a rule for the server's replies, so removing
@@ -820,7 +823,6 @@ class Host:
                 rules += [f"{match} accept", f"{reply} established,related accept"]
         rules.append(f"{link} counter drop")
         body = "".join(f"\t\t{rule}\n" for rule in rules)
-        addresses = [address for targets in routed.values() for address in targets]
         elements = f"add element inet corridor routed {{ {', '.join(addresses)} }}\n" if addresses else ""
         self.wireguard.execute(
             NFT,
@@ -945,7 +947,11 @@ class Installer:
         self.write(UNIT_DIR / "corridor-firewall.service", unit, 0o644)
         self.wireguard.execute(SYSTEMCTL, "daemon-reload", timeout=60)
         self.wireguard.execute(SYSTEMCTL, "enable", "--now", "corridor-firewall.service", timeout=60)
-        if previous not in (None, text):
+        # An upgrade cut short after writing the file leaves the old rules live, without the routed set.
+        live = (NFT, "list", "set", "inet", "corridor", "routed")
+        if previous is not None and (
+            previous != text or self.wireguard.execute(*live, check=False).returncode
+        ):
             self.wireguard.execute(SYSTEMCTL, "restart", "corridor-firewall.service", timeout=60)
             self.wireguard.execute(SYSTEMCTL, "start", "--no-block", "corridor-update.service", timeout=60)
 

@@ -108,14 +108,15 @@ class TopologyTests(unittest.TestCase):
         self.assertNotEqual(before, WireGuard.get_digest(self.configuration(self.spoke, revision=2)))
 
     def test_devices_reach_routed_addresses_through_the_hub(self):
-        self.spoke.routed_addresses = "203.0.113.10\n203.0.113.11"
+        self.spoke.routed_addresses = "11.0.0.10\n11.0.0.11"
         hub = self.configuration(self.hub)
         (server,) = [peer for peer in hub["peers"] if peer["address"] == self.spoke.address]
-        self.assertEqual(server["allowed_ips"], "100.100.64.2/32,203.0.113.10/32,203.0.113.11/32")
+        self.assertEqual(server["allowed_ips"], "100.100.64.2/32,11.0.0.10/32,11.0.0.11/32")
         self.host(self.hub, "hub").validate(hub)
-        with patch.object(VPNNetwork, "get_routed_addresses", return_value=["203.0.113.10", "203.0.113.11"]):
+        servers = [_dict(routed_addresses="11.0.0.9\n11.0.0.11"), _dict(routed_addresses="11.0.0.10")]
+        with patch.object(Membership, "get_members", return_value=servers):
             device = self.configuration(self.device)
-        self.assertEqual(device["peers"][0]["allowed_ips"], f"{SUBNET},203.0.113.10/32,203.0.113.11/32")
+        self.assertEqual(device["peers"][0]["allowed_ips"], f"{SUBNET},11.0.0.9/32,11.0.0.10/32,11.0.0.11/32")
         self.assertEqual(self.configuration(self.spoke)["peers"][0]["allowed_ips"], SUBNET)
 
     def test_spoke_rejects_broad_routes_direct_peers_and_unpinned_hubs(self):

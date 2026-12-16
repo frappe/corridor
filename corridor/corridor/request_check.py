@@ -78,7 +78,7 @@ class RequestCheck:
             return
         request = frappe.request
         if self.network.vpn_only_log:
-            self.log("staff", "%s %s %r from %s", user, request.method, path, frappe.local.request_ip)
+            self.log("staff", user, path)
             return
         if request.method in ("GET", "HEAD") and not path.startswith("/api/"):
             abort(redirect("/use-vpn?" + urlencode({"redirect-to": request.full_path.rstrip("?")})))
@@ -112,14 +112,7 @@ class RequestCheck:
             return
         # The realtime server checks every socket, guests' too: logging those would hide the rest.
         if request.path not in REALTIME_PATHS:
-            self.log(
-                "guest",
-                "%s %s %r from %s",
-                self.network.guest_requests,
-                request.method,
-                path,
-                frappe.local.request_ip,
-            )
+            self.log("guest", self.network.guest_requests, path)
         if self.network.guest_requests != "Deny":
             return
         if request.method in ("GET", "HEAD") and not path.startswith("/api/"):
@@ -127,10 +120,10 @@ class RequestCheck:
         raise frappe.PermissionError
 
     @staticmethod
-    def log(name: str, message: str, *args):
+    def log(name: str, subject: str, path: str):
         log = frappe.logger(f"corridor.{name}")
         log.setLevel(logging.INFO)  # Frappe keeps only errors outside developer mode
-        log.info(message, *args)
+        log.info("%s %s %r from %s", subject, frappe.request.method, path, frappe.local.request_ip)
 
     def login_via_key(self, key: str):
         """Send VPN-only staff to the VPN Desk entrance before the one-time key is used, so their

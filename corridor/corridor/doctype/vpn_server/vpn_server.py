@@ -71,8 +71,8 @@ class VPNServer(VPNMember):
         self.status = "Pending" if self.public_key else "Not Enrolled"
 
     def validate(self):
-        super().validate()
-        self.validate_routed_addresses()
+        network = super().validate()
+        self.validate_routed_addresses(network)
         if not self.is_new():
             return
         if not VPNNetwork.is_eligible(self.user, self.doctype):
@@ -80,28 +80,19 @@ class VPNServer(VPNMember):
         if not self.has_dedicated_user():
             frappe.throw(_("The host user must have only the VPN Host role"))
 
-    def validate_routed_addresses(self):
+    def validate_routed_addresses(self, network: VPNNetwork):
         values = (self.routed_addresses or "").replace(",", " ").split()
         parsed = {VPNNetwork.parse_or_throw(WireGuard.parse_routed_address, value) for value in values}
         self.routed_addresses = "\n".join(str(address) for address in sorted(parsed)) or None
         if not self.routed_addresses or not self.has_value_changed("routed_addresses"):
             return
-        network = VPNNetwork.load_locked()
         if self.name == network.hub:
             frappe.throw(_("The hub cannot have routed addresses"))
-        taken = set(VPNNetwork.get_routed_addresses(name=("!=", self.name))) | {
-            network.get_hub_endpoint_host()
-        }
+        taken = set(VPNNetwork.get_routed_addresses(name=("!=", self.name))) | {network.hub_endpoint_host}
         if clash := [address for address in self.routed_addresses.split() if address in taken]:
             frappe.throw(
                 _("Routed by another server or used as the hub's endpoint: {0}").format(", ".join(clash))
             )
-
-    def on_update(self):
-        super().on_update()
-        changed = self.has_value_changed("enabled") or self.has_value_changed("public_key")
-        if self.has_value_changed("routed_addresses") and not changed:
-            VPNNetwork.load_locked().advance_revision()
 
     def on_trash(self):
         super().on_trash()

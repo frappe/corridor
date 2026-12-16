@@ -72,7 +72,7 @@ SNAPSHOT = {
 }
 ROUTED = dict(
     SNAPSHOT,
-    peers=[dict(SNAPSHOT["peers"][0], allowed_ips="100.100.64.2/32,203.0.113.10/32,203.0.113.11/32")],
+    peers=[dict(SNAPSHOT["peers"][0], allowed_ips="100.100.64.2/32,11.0.0.10/32,11.0.0.11/32")],
 )
 ACCESS = {
     "restricted": True,
@@ -105,11 +105,12 @@ class UpdateTests(unittest.TestCase):
             lambda d: d["peers"][0].update(allowed_ips="100.100.64.0/24"),
             lambda d: d["peers"][0].update(allowed_ips=None),
             lambda d: d["peers"][0].update(allowed_ips="100.100.64.2/32,127.0.0.1/32"),
+            lambda d: d["peers"][0].update(allowed_ips="100.100.64.2/32,192.168.1.1/32"),
             lambda d: d["peers"][0].update(allowed_ips="100.100.64.2/32,100.100.64.9/32"),
-            lambda d: d["peers"][0].update(allowed_ips="100.100.64.2/32,203.0.113.0/24"),
-            lambda d: d["peers"][0].update(allowed_ips="100.100.64.2/32,203.0.113.10"),
-            lambda d: d["peers"][0].update(allowed_ips="100.100.64.2/32, 203.0.113.10/32"),
-            lambda d: d["peers"][0].update(allowed_ips="100.100.64.2/32,203.0.113.10/32,203.0.113.10/32"),
+            lambda d: d["peers"][0].update(allowed_ips="100.100.64.2/32,11.0.0.0/24"),
+            lambda d: d["peers"][0].update(allowed_ips="100.100.64.2/32,11.0.0.10"),
+            lambda d: d["peers"][0].update(allowed_ips="100.100.64.2/32, 11.0.0.10/32"),
+            lambda d: d["peers"][0].update(allowed_ips="100.100.64.2/32,11.0.0.10/32,11.0.0.10/32"),
             lambda d: d.update(access=None),
             lambda d: d.update(access={"restricted": False, "services": [], "rules": [], "extra": 1}),
             lambda d: d.update(access={"restricted": 0, "services": [], "rules": []}),
@@ -181,7 +182,6 @@ class UpdateTests(unittest.TestCase):
         self.reported.assert_not_called()
 
     def apply(self, *rows, host=None, snapshot=SNAPSHOT, shown=None):
-        """`shown` maps an `ip` subcommand, such as "rule" or "route", to what it lists."""
         columns = ["\n".join(f"{row[0]}\t{row[i]}" for row in rows) for i in (1, 2, 3)]
 
         def execute(*command, **kwargs):
@@ -251,8 +251,8 @@ class UpdateTests(unittest.TestCase):
 
     def test_the_hub_routes_servers_public_addresses_from_the_tunnel(self):
         rule = ("rule", "add", "iif", "cor0", "lookup", "51820", "priority", "32700")
-        stale = "198.51.100.9 dev cor0 scope link \n203.0.113.10 dev cor0 scope link \n"
-        self.apply(snapshot=ROUTED, shown={"route": stale})
+        stale = "198.51.100.9 dev cor0 scope link \n11.0.0.10 dev eth0 scope link \n11.0.0.11 dev cor0 scope link \n"
+        self.apply(snapshot=ROUTED, shown={"rule": "51820:\tfrom all iif cor0 lookup 51820", "route": stale})
         self.assertEqual(
             self.ip,
             [
@@ -260,17 +260,17 @@ class UpdateTests(unittest.TestCase):
                 rule,
                 ("route", "show", "table", "51820"),
                 ("route", "del", "198.51.100.9", "table", "51820"),
-                ("route", "add", "203.0.113.11", "dev", "cor0", "table", "51820"),
+                ("route", "replace", "11.0.0.10", "dev", "cor0", "table", "51820"),
             ],
         )
         (script,) = self.nft
         self.assertTrue(
             script.startswith(
-                "flush set inet corridor routed\nadd element inet corridor routed { 203.0.113.10, 203.0.113.11 }\n"
+                "flush set inet corridor routed\nadd element inet corridor routed { 11.0.0.10, 11.0.0.11 }\n"
             )
         )
         link = 'iifname "cor0" oifname "cor0"'
-        targets = "{ 100.100.64.2, 203.0.113.10, 203.0.113.11 }"
+        targets = "{ 100.100.64.2, 11.0.0.10, 11.0.0.11 }"
         self.assertIn(f"{link} ip daddr {targets} accept", script)
         self.assertIn(f"{link} ip saddr {targets} ct state established,related accept", script)
         self.assertIn(f"{link} ip saddr {{ 100.100.64.2 }} ip daddr {{ 100.100.64.2 }} accept", script)
@@ -280,15 +280,14 @@ class UpdateTests(unittest.TestCase):
             shown={"rule": "32700:\tfrom all iif cor0 lookup 51820", "route": None},
         )
         self.assertNotIn(rule, self.ip)
-        self.assertIn(("route", "add", "203.0.113.10", "dev", "cor0", "table", "51820"), self.ip)
+        self.assertIn(("route", "replace", "11.0.0.10", "dev", "cor0", "table", "51820"), self.ip)
         (script,) = self.nft
         self.assertIn(
             f"ip saddr 100.100.64.3 ip daddr {targets} tcp dport {{ 22, 8000-8005 }} accept", script
         )
         self.assertIn(f"ip saddr {targets} ip daddr 100.100.64.3 ct state established tcp sport", script)
 
-        # wg lists allowed IPs in its own order.
-        live = (key(2), "203.0.113.11/32 100.100.64.2/32 203.0.113.10/32", "(none)", "off")
+        live = (key(2), "11.0.0.11/32 100.100.64.2/32 11.0.0.10/32", "(none)", "off")
         self.assertEqual(self.apply(live, snapshot=ROUTED), [])
 
     def test_handshakes_are_read_per_peer(self):
@@ -599,7 +598,7 @@ class InstallerTests(unittest.TestCase):
         (self.bench / "sites").mkdir(parents=True)
         (self.bench / "sites" / "common_site_config.json").write_text('{"socketio_port": 9100}')
         self.wake = str(self.bench / "sites" / "vpn.example" / "corridor" / "wake")
-        self.nginx_test = 0
+        self.nginx_test = self.routed_set_missing = 0
         self.commands, self.openssl_error = [], None
 
         def execute(_, *command, input=None, check=True, **kwargs):
@@ -612,6 +611,8 @@ class InstallerTests(unittest.TestCase):
                 command[1] if len(command) > 1 else "", ""
             )
             returncode = self.nginx_test if command[:2] == (sys.executable, "-t") else 0
+            if command[1:3] == ("list", "set"):
+                returncode = self.routed_set_missing
             stderr = 'nginx: [emerg] unknown directive "x"\nnginx: test failed\n' if returncode else ""
             return SimpleNamespace(stdout=output + "\n", stderr=stderr, returncode=returncode)
 
@@ -1103,8 +1104,9 @@ class InstallerTests(unittest.TestCase):
     def test_upgrade_reloads_changed_hub_firewall_rules(self):
         restart = ("/usr/bin/systemctl", "restart", "corridor-firewall.service")
         installer = Installer()
-        for previous, reloads in ((None, False), ("same", False), ("old rules", True)):
-            with self.subTest(previous=previous):
+        cases = ((None, 0, False), ("same", 0, False), ("same", 1, True), ("old rules", 0, True))
+        for previous, self.routed_set_missing, reloads in cases:
+            with self.subTest(previous=previous, routed_set_missing=self.routed_set_missing):
                 if previous == "old rules":
                     (self.paths["config"] / "hub.nft").write_text(previous)
                 self.commands.clear()

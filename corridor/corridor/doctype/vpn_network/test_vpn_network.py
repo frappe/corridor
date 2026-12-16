@@ -369,6 +369,9 @@ class TestVPNNetwork(VPNTestCase):
         self.assertFalse(steps()["vpn_only"]["done"])
         frappe.db.set_single_value("VPN Network", "vpn_only_log", 0)
         self.assertTrue(steps()["vpn_only"]["done"])
+        for policy, done in (("Log", False), ("Off", True), ("Deny", True)):
+            frappe.db.set_single_value("VPN Network", "guest_requests", policy)
+            self.assertEqual(steps()["guests"]["done"], done, policy)
 
         frappe.db.set_value("VPN Server", self.hub.name, {"status": "Pending", "reported_at": now_datetime()})
         self.assertTrue(steps()["agent"]["done"])
