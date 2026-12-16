@@ -582,6 +582,7 @@ class MembershipTests(VPNRequests, unittest.TestCase):
         self.save_network(vpn_only_log=1)
         _, location, used = open_link(MANAGER, "203.0.113.9")
         self.assertTrue(used)
+        self.assertTrue(location.endswith("/desk/vpn-device"), location)
         self.assertNotIn(self.hub.address, location)
 
     def guest(self, method, path, cookies=None, **options):

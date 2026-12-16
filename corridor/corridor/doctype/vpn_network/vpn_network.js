@@ -67,9 +67,7 @@ class VPNNetworkForm {
 			hub: VPNNetworkForm.get_hub_hint(step),
 			agent: problem || __("Waiting for the hub's agent to report. Its first run follows enrollment within a minute."),
 			entrance: __("The hub's agent serves Desk at {0}. From a VPN Device, open it and sign in.", [step.url]),
-			vpn_only: frm.doc.vpn_only_desk
-				? __("Read the staff log. When it shows only what you expect, clear Log Only and save. That signs staff out.")
-				: __("Select VPN-Only Desk and Log Only together, then save. Staff keep their access and requests are logged."),
+			vpn_only: __("Save VPN-Only Desk and Log Only together, then read the staff log. When it shows only what you expect, clear Log Only and save. That signs staff out."),
 			guests: __("On a site with public pages, set Guest Requests below to Off. Otherwise read the guest log, then set it to Deny."),
 		};
 		hint.text(hints[step.key]).addClass(problem ? "text-danger" : "text-muted");
