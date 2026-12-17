@@ -185,6 +185,7 @@ class VPNTestCase(VPNRequests, IntegrationTestCase):
                 user = frappe.new_doc(
                     "User", email=email, first_name=email.split("@")[0], send_welcome_email=0
                 )
+                user.insert(set_name=email)  # Frappe 17 gives new users random IDs
             user.enabled = 1
             user.set("roles", [{"role": role}])
             user.save()
@@ -284,8 +285,9 @@ class TestVPNNetwork(VPNTestCase):
         mail.assert_called_once()
         invitation = frappe.get_doc("User Invitation", {"email": email})
         self.act("Guest", lambda: invitation.accept(ignore_permissions=True))
-        self.assertIn("VPN Engineer", frappe.get_roles(email))
-        self.assertTrue(self.device(key(4), actor=email).name)
+        user = frappe.db.get_value("User", {"email": email})
+        self.assertIn("VPN Engineer", frappe.get_roles(user))
+        self.assertTrue(self.device(key(4), actor=user).name)
 
     def test_managers_see_each_invitation_email_and_can_send_it_again(self):
         sent, failed = (f"vpn-{name}-{frappe.generate_hash(length=6)}@example.test" for name in ("a", "b"))
@@ -673,7 +675,8 @@ class TestVPNNetwork(VPNTestCase):
         self.assertEqual(values[("corridor_servers", ("stale",))], 0)
 
         title = "Corridor telemetry failed"
-        logged = frappe.db.count("Error Log", {"method": title})
+        # Frappe 17 keeps Error Log outside the database, so count through its controller.
+        logged = len(frappe.get_all("Error Log", {"method": title}))
         with (
             patch.dict(frappe.conf, datum),
             patch(
@@ -683,7 +686,7 @@ class TestVPNNetwork(VPNTestCase):
             self.act("Administrator", send_telemetry)
         with patch.dict(frappe.conf, {**datum, "corridor_interface": None}):
             self.act("Administrator", send_telemetry)
-        self.assertEqual(frappe.db.count("Error Log", {"method": title}), logged + 2)
+        self.assertEqual(len(frappe.get_all("Error Log", {"method": title})), logged + 2)
         self.save_network(send_telemetry=0)
         self.assertFalse(send().called)
 

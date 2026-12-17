@@ -50,7 +50,7 @@ class MembershipTests(VPNRequests, unittest.TestCase):
         frappe.flags.mute_emails = True
         for email, role in ROLES.items():
             if not frappe.db.exists("User", email):
-                frappe.get_doc(
+                user = frappe.get_doc(
                     {
                         "doctype": "User",
                         "email": email,
@@ -58,7 +58,8 @@ class MembershipTests(VPNRequests, unittest.TestCase):
                         "send_welcome_email": 0,
                         "roles": [{"role": role}],
                     }
-                ).insert()
+                )
+                user.insert(set_name=email)  # Frappe 17 gives new users random IDs
         frappe.db.commit()  # HTTP requests use other connections  # nosemgrep
 
     @classmethod
@@ -609,7 +610,6 @@ class MembershipTests(VPNRequests, unittest.TestCase):
             ("GET", "/update-password", {}, 200),
             ("GET", "/website_script.js", {}, 200),
             ("POST", "/api/method/login", {"json": {"usr": "Administrator", "pwd": "wrong"}}, 401),
-            ("POST", "/", {"data": {"cmd": "frappe.www.login.send_login_link", "email": OTHER}}, 200),
             ("POST", "/api/method/frappe.www.login.send_login_link", {"data": {"email": OTHER}}, 200),
             ("GET", "/api/method/frappe.core.api.user_invitation.accept_invitation?key=bad", {}, 417),
             ("POST", "/api/method/logout", {}, 200),
@@ -624,12 +624,19 @@ class MembershipTests(VPNRequests, unittest.TestCase):
             ("GET", "/api/v2/method/ping", {}, 403),
             ("GET", "/api/resource/User", {}, 403),
             ("POST", f"/api/method/{sign_up}", {}, 403),
-            ("POST", "/login", {"data": {"cmd": sign_up}}, 403),
-            ("POST", "/", {"data": {"cmd": sign_up}}, 403),
-            ("GET", "/login?cmd=frappe.realtime.get_user_info", {}, 403),
-            ("POST", "/api/method/ping", {"json": {"cmd": sign_up}}, 403),
             ("GET", "/api/resource/User", {"headers": {"Authorization": "bad"}}, 403),
         ]
+        # Frappe 16 runs a client's `cmd` on any path. Frappe 17 ignores it.
+        if frappe.__version__.startswith("16."):
+            allowed.append(
+                ("POST", "/", {"data": {"cmd": "frappe.www.login.send_login_link", "email": OTHER}}, 200)
+            )
+            denied += [
+                ("POST", "/login", {"data": {"cmd": sign_up}}, 403),
+                ("POST", "/", {"data": {"cmd": sign_up}}, 403),
+                ("GET", "/login?cmd=frappe.realtime.get_user_info", {}, 403),
+                ("POST", "/api/method/ping", {"json": {"cmd": sign_up}}, 403),
+            ]
         self.save_network(guest_requests="Deny")
         realtime = "/api/method/frappe.realtime.get_user_info"
         self.assertEqual(self.guest("GET", realtime)[::2], (403, False))
