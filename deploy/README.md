@@ -31,7 +31,7 @@ Browsers treat `http://<hub VPN address>` as insecure, so they hide WebCrypto an
 
 1. Optional: in public DNS, add `desk.<domain> A <hub VPN address>`, and set **Desk Hostname** on VPN Network. The name works only through the tunnel. Changing it makes a new CA, which every device must trust again.
 2. Each engineer clicks **Download CA Certificate** on their VPN Device form and trusts the file. The form shows its SHA-256 fingerprint: check that the device shows the same one. The file is also at `https://<site>/corridor-desk-ca.crt` without sign-in, for a device that sees a certificate error after the CA changes.
-   - macOS: open the file in Keychain Access, then set **Trust** to **Always Trust**.
+   - macOS: run `security add-trusted-cert -r trustRoot -k ~/Library/Keychains/login.keychain-db <file>`. Keychain Access can refuse the file with error -25294.
    - Windows: open the file, then **Install Certificate** into **Trusted Root Certification Authorities**.
    - iOS: open the file, install the profile in Settings, then turn it on under **General > About > Certificate Trust Settings**.
    - Android: **Settings > Security > Encryption & credentials > Install a certificate > CA certificate**.
