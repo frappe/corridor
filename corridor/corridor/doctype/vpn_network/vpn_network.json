@@ -105,7 +105,7 @@
       "label": "Log Only",
       "fieldtype": "Check",
       "depends_on": "vpn_only_desk",
-      "description": "Staff outside the VPN keep their access. Each request VPN-Only Desk would refuse is written to logs/corridor.staff.log."
+      "description": "Staff outside the VPN keep their access. Each request VPN-Only Desk would refuse is written to the site's logs/corridor.staff.log."
     },
     {
       "fieldname": "onboarding_minutes",

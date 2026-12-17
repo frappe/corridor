@@ -123,7 +123,9 @@ class RequestCheck:
     def log(name: str, subject: str, path: str):
         log = frappe.logger(f"corridor.{name}")
         log.setLevel(logging.INFO)  # Frappe keeps only errors outside developer mode
-        log.info("%s %s %r from %s", subject, frappe.request.method, path, frappe.local.request_ip)
+        # The address the check used. Frappe's request_ip takes the client's X-Forwarded-For.
+        address = frappe.get_request_header("X-Real-IP")
+        log.info("%s %s %r from %s", subject, frappe.request.method, path, address)
 
     def login_via_key(self, key: str):
         """Send VPN-only staff to the VPN Desk entrance before the one-time key is used, so their

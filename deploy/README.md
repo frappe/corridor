@@ -79,7 +79,7 @@ With **VPN-Only Desk** on, staff use this site only through the VPN Desk entranc
 
 Users with **VPN Exempt** are never limited, except Administrator. Give it only to service users that call this site from other servers with their API keys.
 
-Select **VPN-Only Desk** and **Log Only** together, then save. Saving VPN-Only Desk alone signs limited staff out. With Log Only, staff keep their access, and each request that VPN-Only Desk would refuse goes to `logs/corridor.staff.log`. Clear Log Only and save once the log shows only what you expect. That signs limited staff out.
+Select **VPN-Only Desk** and **Log Only** together, then save. Saving VPN-Only Desk alone signs limited staff out. With Log Only, staff keep their access, and each request that VPN-Only Desk would refuse goes to `sites/<site>/logs/corridor.staff.log`. Clear Log Only and save once the log shows only what you expect. That signs limited staff out.
 
 Ask engineers to bookmark the entrance. They sign in there with the site's usual sign-in method.
 
@@ -98,7 +98,7 @@ frappe.db.commit()
 
 ## Guest requests
 
-Visitors who are not signed in always reach Frappe's sign-in, invitations, `/api/method/ping`, `/assets/`, `/files/` and the hub's CA certificate. **Guest Requests** decides the rest. Off leaves them to the site, for a site that serves its own guests. Log, the default, passes them and writes them to `logs/corridor.guest.log`. Deny refuses them. On a site of its own, switch to Deny once the log shows only scanners. To switch back without Desk, set `guest_requests = "Log"` with the console snippet above.
+Visitors who are not signed in always reach Frappe's sign-in, invitations, `/api/method/ping`, `/assets/`, `/files/` and the hub's CA certificate. **Guest Requests** decides the rest. Off leaves them to the site, for a site that serves its own guests. Log, the default, passes them and writes them to `sites/<site>/logs/corridor.guest.log`. Deny refuses them. On a site of its own, switch to Deny once the log shows only scanners. To switch back without Desk, set `guest_requests = "Log"` with the console snippet above.
 
 ## Telemetry
 
