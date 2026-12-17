@@ -98,6 +98,17 @@ class TestVPNServer(VPNTestCase):
         with self.assertRaises(frappe.ValidationError):
             self.call(MANAGER, "VPN Server", server.name, "new_enrollment")
 
+        hooks = frappe.get_doc_hooks()
+        user_hooks = hooks.get("User", {})
+        grant = [*user_hooks.get("after_insert", []), f"{__name__}.grant_role"]
+        with patch(
+            "frappe.get_doc_hooks", return_value={**hooks, "User": {**user_hooks, "after_insert": grant}}
+        ):
+            server = self.new_server(label="central")
+        roles = frappe.get_all("Has Role", {"parenttype": "User", "parent": server.user}, pluck="role")
+        self.assertEqual(roles, ["VPN Host"])
+        self.assertIn("enroll --url", self.enrollment(server.name)["command"])
+
     def test_deleting_a_server_retires_its_host_user(self):
         server = self.server(SPOKE, key(2))
         self.assertEqual(frappe.db.get_value("User", SPOKE, "enabled"), 1)
@@ -269,3 +280,8 @@ class TestVPNServer(VPNTestCase):
         self.assertFalse(self.enrollment(server.name)["expired"])
         self.call(server.user, "VPN Server", server.name, "enroll", public_key=key(9))
         self.assertIn(server.address, self.get_peers())
+
+
+def grant_role(user, method=None):
+    """Grants every new user a role, as Central does."""
+    user.add_roles("VPN Manager")

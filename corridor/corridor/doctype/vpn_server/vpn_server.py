@@ -176,6 +176,10 @@ class VPNServer(VPNMember):
             }
         )
         user.insert(ignore_permissions=True)
+        # Other apps' hooks may grant new users roles, such as Central's Central User.
+        if any(row.role != "VPN Host" for row in user.roles):
+            user.set("roles", [row for row in user.roles if row.role == "VPN Host"])
+            user.save(ignore_permissions=True)
         return user.name
 
     def has_dedicated_user(self) -> bool:
