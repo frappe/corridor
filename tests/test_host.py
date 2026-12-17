@@ -730,6 +730,9 @@ class InstallerTests(unittest.TestCase):
             service,
         )
         self.assertIn(f"PathChanged={wake}\n", (self.paths["units"] / "corridor-update.path").read_text())
+        entrance = (self.paths["units"] / "corridor-entrance.service").read_text()
+        self.assertIn(" -/home\n", entrance)
+        self.assertNotIn("ProtectHome", entrance)
         entrance_path = (self.paths["units"] / "corridor-entrance.path").read_text()
         self.assertIn("PathChanged=/var/lib/corridor/desk.json\n", entrance_path)
         self.assertIn(("/usr/bin/systemctl", "restart", "corridor-entrance.timer"), self.commands)

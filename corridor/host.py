@@ -113,6 +113,7 @@ Unit=corridor-update.service
 WantedBy=paths.target
 """
 # The update unit cannot write /etc or reload nginx, so it records the wanted entrance in desk.json for this one.
+# `nginx -t` opens every log in nginx's config, such as a bench's under /home, so those stay writable.
 ENTRANCE_SERVICE = """[Unit]
 Description=Serve the Corridor VPN Desk entrance
 StartLimitIntervalSec=0
@@ -126,8 +127,7 @@ ExecStartPost=/usr/bin/systemctl start --no-block corridor-update.service
 UMask=0022
 NoNewPrivileges=true
 ProtectSystem=strict
-ReadWritePaths=/etc/nginx/conf.d /var/lib/corridor -/run/nginx.pid -/var/log/nginx -/var/lib/nginx
-ProtectHome=read-only
+ReadWritePaths=/etc/nginx/conf.d /var/lib/corridor -/run/nginx.pid -/var/log/nginx -/var/lib/nginx -/home
 PrivateTmp=true
 TimeoutStartSec=120
 """
