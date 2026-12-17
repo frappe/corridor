@@ -190,7 +190,8 @@ class RequestCheck:
 
     def is_vpn_required(self, user: str) -> bool:
         """Whether VPN-Only Desk limits this user. Engineers are exempt until their first device is
-        older than the onboarding window. VPN Exempt is for service users that call the site from elsewhere."""
+        older than the onboarding window. VPN Exempt is for service users that call the site from elsewhere.
+        VPN Host is the host agents' own user."""
         if (
             not self.network.vpn_only_desk
             or frappe.get_cached_value("User", user, "user_type") != "System User"
@@ -199,7 +200,7 @@ class RequestCheck:
         if user == "Administrator":  # who holds every role
             return True
         roles = frappe.get_roles(user)
-        if "VPN Exempt" in roles:
+        if "VPN Exempt" in roles or "VPN Host" in roles:
             return False
         if "VPN Manager" in roles or "VPN Engineer" not in roles:
             return True

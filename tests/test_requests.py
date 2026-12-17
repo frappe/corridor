@@ -206,6 +206,7 @@ class MembershipTests(VPNRequests, unittest.TestCase):
             smuggled = {"cmd": "frappe.auth.get_logged_user"}
             with client.post(realtime, headers=socket, data=smuggled) as response:
                 self.assertEqual(response.status_code, 403)
+        self.assertEqual(frappe.db.get_value("User", HUB, "user_type"), "System User")
         self.assertEqual(status(host, **public), 200)
         self.assertEqual(status(engineer, **public), 200)
         self.device()

@@ -178,7 +178,7 @@ class TestVPNServer(VPNTestCase):
         server = self.new_server()
         host = server.user
         self.assertIn("VPN Host", frappe.get_roles(host))
-        self.assertEqual(frappe.db.get_value("User", host, "user_type"), "Website User")
+        self.assertEqual(frappe.db.get_value("User", host, "user_type"), "System User")
         self.assertNotIn(server.address, self.get_peers())
         self.assertEqual(frappe.db.get_value("VPN Server", server.name, "status"), "Not Enrolled")
         enrollment = self.enrollment(server.name)

@@ -36,7 +36,7 @@ Engineer devices --WireGuard--> Hub (Central) --WireGuard--> Servers (Atlas, Car
 | --- | --- |
 | VPN Manager | Edit the network, invite engineers, manage servers and access, edit any device |
 | VPN Engineer | Manage their own devices |
-| VPN Host | Fetch its server's configuration and report, through the `agent` right on its VPN Server. One user per server |
+| VPN Host | Fetch its server's configuration and report, through the `agent` right on its VPN Server. One user per server. A System User, so sites that limit other users' API calls, such as Central, let it through. VPN-Only Desk never limits it |
 | VPN Exempt | Reach this site outside the VPN with VPN-Only Desk on. For service users only. Grants no Desk access |
 
 The hub allows servers to reach each other and devices to reach servers. Nothing opens a connection to a device. With **Access Control** on, a device reaches only the servers granted in VPN Access. The network holds one hub and up to 10,000 other members. Their routed addresses and grants must also fit in the hub's 4 MiB configuration.
