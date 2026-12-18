@@ -28,7 +28,7 @@ SNAPSHOT_FIELDS = {
     "peers",
     "access",
 }
-HUB_FIELDS = {"desk_hostname", "https_entrance"}
+HUB_FIELDS = {"desk_hostname", "https_entrance", "egress"}
 PEER_FIELDS = {"public_key", "address", "endpoint", "allowed_ips"}
 ACCESS_FIELDS = {"restricted", "services", "rules"}
 RULE_FIELDS = {"source", "destination", "ports"}
@@ -166,6 +166,10 @@ table inet corridor {
         type ipv4_addr
     }
 
+    set egress {
+        type ipv4_addr
+    }
+
     chain input {
         type filter hook input priority 0; policy accept;
         iifname "$interface" ct state established,related accept
@@ -179,8 +183,15 @@ table inet corridor {
         iifname "$interface" oifname "$interface" ip saddr $subnet ip daddr $subnet accept
         iifname "$interface" oifname "$interface" ip saddr $subnet ip daddr @routed accept
         iifname "$interface" oifname "$interface" ip saddr @routed ip daddr $subnet accept
+        iifname "$interface" ip saddr $subnet ip daddr @egress accept
+        oifname "$interface" ip saddr @egress ip daddr $subnet ct state established,related accept
         iifname "$interface" counter drop
         oifname "$interface" counter drop
+    }
+
+    chain postrouting {
+        type nat hook postrouting priority srcnat; policy accept;
+        oifname != "$interface" ip saddr $subnet ip daddr @egress masquerade
     }
 }
 
@@ -637,8 +648,9 @@ class Host:
             WireGuard.parse_hostname(snapshot["desk_hostname"])
         if "https_entrance" in snapshot and snapshot["https_entrance"] is not True:
             raise ValueError("Invalid HTTPS entrance setting")
-        self.validate_peers(snapshot)
+        routed = self.validate_peers(snapshot)
         self.validate_access(snapshot)
+        self.validate_egress(snapshot, routed)
 
     def validate_peers(self, snapshot: dict):
         peers = snapshot["peers"]
@@ -672,6 +684,21 @@ class Host:
                 if key != self.config.get("hub_public_key") or peer["allowed_ips"] != str(self.subnet):
                     raise ValueError("Only the pinned hub may route the subnet")
                 WireGuard.parse_endpoint(peer["endpoint"])
+        return routed
+
+    @staticmethod
+    def validate_egress(snapshot: dict, routed: set):
+        """The hub's own routed addresses, which it sends out of its public address."""
+        if "egress" not in snapshot:
+            return
+        egress = snapshot["egress"]
+        if not isinstance(egress, list) or not egress or len(egress) > MAX_PEERS:
+            raise ValueError("Invalid egress addresses")
+        parsed = [WireGuard.parse_routed_address(address) for address in egress]
+        if [str(address) for address in parsed] != egress or len(set(parsed)) != len(parsed):
+            raise ValueError("Invalid egress addresses")
+        if set(parsed) & routed:
+            raise ValueError("An egress address is also routed to a server")
 
     def validate_access(self, snapshot: dict):
         access = snapshot["access"]
@@ -760,7 +787,7 @@ class Host:
             }
             addresses = [address for targets in routed.values() for address in targets]
             self.apply_routes(addresses)
-            self.apply_access(snapshot["access"], routed, addresses)
+            self.apply_access(snapshot["access"], routed, addresses, snapshot.get("egress", []))
 
     def apply_routes(self, routed: list[str]):
         """Only packets from the tunnel use this table, so the hub's own traffic, WireGuard's included,
@@ -783,7 +810,9 @@ class Host:
                     *ip, "route", "replace", address, "dev", interface, "table", ROUTE_TABLE
                 )
 
-    def apply_access(self, access: dict, routed: dict[str, list[str]], addresses: list[str]):
+    def apply_access(
+        self, access: dict, routed: dict[str, list[str]], addresses: list[str], egress: list[str]
+    ):
         """Replace the hub's member-to-member rules in one nft transaction. Servers reach each other,
         devices reach servers and their routed addresses (only granted ones when restricted), and nothing
         opens a device. When restricted, each grant also has a rule for the server's replies, so removing
@@ -824,11 +853,13 @@ class Host:
         rules.append(f"{link} counter drop")
         body = "".join(f"\t\t{rule}\n" for rule in rules)
         elements = f"add element inet corridor routed {{ {', '.join(addresses)} }}\n" if addresses else ""
+        if egress:
+            elements += f"add element inet corridor egress {{ {', '.join(egress)} }}\n"
         self.wireguard.execute(
             NFT,
             "-f",
             "-",
-            input=f"flush set inet corridor routed\n{elements}"
+            input=f"flush set inet corridor routed\nflush set inet corridor egress\n{elements}"
             f"table {ACCESS_TABLE}\ndelete table {ACCESS_TABLE}\n"
             f"table {ACCESS_TABLE} {{\n\tchain forward {{\n"
             f"\t\ttype filter hook forward priority 10; policy accept;\n{body}\t}}\n}}\n",
@@ -947,8 +978,8 @@ class Installer:
         self.write(UNIT_DIR / "corridor-firewall.service", unit, 0o644)
         self.wireguard.execute(SYSTEMCTL, "daemon-reload", timeout=60)
         self.wireguard.execute(SYSTEMCTL, "enable", "--now", "corridor-firewall.service", timeout=60)
-        # An upgrade cut short after writing the file leaves the old rules live, without the routed set.
-        live = (NFT, "list", "set", "inet", "corridor", "routed")
+        # An upgrade cut short after writing the file leaves the old rules live, without the egress set.
+        live = (NFT, "list", "set", "inet", "corridor", "egress")
         if previous is not None and (
             previous != text or self.wireguard.execute(*live, check=False).returncode
         ):

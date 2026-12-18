@@ -127,14 +127,12 @@ class VPNNetwork(Document):
         hub = frappe.db.get_value(
             "VPN Server",
             self.hub,
-            ["user", "enabled", "public_key", "routed_addresses"],
+            ["user", "enabled", "public_key"],
             as_dict=True,
             for_update=True,
         )
         if not hub or not hub.enabled or not hub.public_key or not self.is_eligible(hub.user, "VPN Server"):
             frappe.throw(_("The hub must be an enabled server with a key, whose user has the VPN Host role"))
-        if hub.routed_addresses:
-            frappe.throw(_("The hub cannot have routed addresses"))
         # A device routes these into its tunnel, so routing the hub's endpoint would loop it.
         changed = self.hub != previous or self.has_value_changed("hub_endpoint")
         if changed and self.hub_endpoint_host in self.get_routed_addresses():

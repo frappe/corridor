@@ -124,11 +124,20 @@ class UpdateTests(unittest.TestCase):
             lambda d: d.update(desk_name="desk.example.test"),
             lambda d: d.update(https_entrance=False),
             lambda d: d.update(https_entrance=1),
+            lambda d: d.update(egress=[]),
+            lambda d: d.update(egress="11.0.0.30"),
+            lambda d: d.update(egress=["10.0.0.1"]),
+            lambda d: d.update(egress=["11.0.0.30", "11.0.0.30"]),
+            lambda d: d.update(egress=["011.0.0.30"]),
+            lambda d: d.update(egress=["11.0.0.30/32"]),
+            lambda d: d.update(egress=["11.0.0.10"], peers=ROUTED["peers"]),
+            lambda d: d.update(topology="spoke", egress=["11.0.0.30"]),
         ]
         self.host.validate(SNAPSHOT)
         self.host.validate(ROUTED)
         self.host.validate(dict(SNAPSHOT, access=ACCESS))
         self.host.validate(dict(SNAPSHOT, desk_hostname="desk.example.test", https_entrance=True))
+        self.host.validate(dict(ROUTED, egress=["11.0.0.30", "11.0.0.31"]))
         for mutate in mutations:
             snapshot = deepcopy(SNAPSHOT)
             mutate(snapshot)
@@ -223,7 +232,7 @@ class UpdateTests(unittest.TestCase):
         (script,) = self.nft
         self.assertTrue(
             script.startswith(
-                "flush set inet corridor routed\ntable inet corridor_access\ndelete table inet corridor_access\n"
+                "flush set inet corridor routed\nflush set inet corridor egress\ntable inet corridor_access\ndelete table inet corridor_access\n"
             )
         )
         for line in (*common, servers, replies):
@@ -266,7 +275,8 @@ class UpdateTests(unittest.TestCase):
         (script,) = self.nft
         self.assertTrue(
             script.startswith(
-                "flush set inet corridor routed\nadd element inet corridor routed { 11.0.0.10, 11.0.0.11 }\n"
+                "flush set inet corridor routed\nflush set inet corridor egress\n"
+                "add element inet corridor routed { 11.0.0.10, 11.0.0.11 }\n"
             )
         )
         link = 'iifname "cor0" oifname "cor0"'
@@ -289,6 +299,12 @@ class UpdateTests(unittest.TestCase):
 
         live = (key(2), "11.0.0.11/32 100.100.64.2/32 11.0.0.10/32", "(none)", "off")
         self.assertEqual(self.apply(live, snapshot=ROUTED), [])
+
+    def test_the_hub_sends_its_own_routed_addresses_out_of_its_public_address(self):
+        self.apply(snapshot=dict(ROUTED, egress=["11.0.0.30", "11.0.0.31"]))
+        (script,) = self.nft
+        self.assertIn("add element inet corridor egress { 11.0.0.30, 11.0.0.31 }\n", script)
+        self.assertNotIn(("route", "replace", "11.0.0.30", "dev", "cor0", "table", "51820"), self.ip)
 
     def test_handshakes_are_read_per_peer(self):
         with patch.object(WireGuard, "show", return_value=f"{key(2)}\t1700000000\n{key(3)}\t0") as show:
@@ -1120,9 +1136,10 @@ class InstallerTests(unittest.TestCase):
                         self.commands[-1],
                         ("/usr/bin/systemctl", "start", "--no-block", "corridor-update.service"),
                     )
-        self.assertIn(
-            'iifname "cor0" tcp dport { 80, 443 } accept', (self.paths["config"] / "hub.nft").read_text()
-        )
+        rules = (self.paths["config"] / "hub.nft").read_text()
+        self.assertIn('iifname "cor0" tcp dport { 80, 443 } accept', rules)
+        self.assertIn('iifname "cor0" ip saddr 100.100.64.0/24 ip daddr @egress accept', rules)
+        self.assertIn('oifname != "cor0" ip saddr 100.100.64.0/24 ip daddr @egress masquerade', rules)
         self.assertIn(
             "net.ipv4.ip_nonlocal_bind=1\n", (self.paths["sysctl"] / "90-corridor.conf").read_text()
         )

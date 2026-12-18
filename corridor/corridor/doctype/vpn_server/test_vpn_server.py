@@ -60,7 +60,6 @@ class TestVPNServer(VPNTestCase):
             (service.name, "203.0.113.12"),
             (service.name, "not an address"),
             (service.name, network.hub_endpoint_host),
-            (self.hub.name, "11.0.0.12"),
             (other.name, "11.0.0.10"),
         ]
         for name, value in refused:
@@ -68,6 +67,21 @@ class TestVPNServer(VPNTestCase):
                 self.update("VPN Server", name, routed_addresses=value)
         with self.assertRaises(frappe.ValidationError):
             self.save_network(hub_endpoint="11.0.0.10:51820")
+
+    def test_the_hub_sends_its_routed_addresses_out_of_its_public_address(self):
+        self.update("VPN Server", self.hub.name, routed_addresses="11.0.0.30")
+        network = frappe.get_doc("VPN Network")
+        hub = network.get_configuration(frappe.get_doc("VPN Server", self.hub.name))
+        self.assertEqual(hub["egress"], ["11.0.0.30"])
+        allowed = network.get_configuration(self.device())["peers"][0]["allowed_ips"]
+        self.assertEqual(allowed, f"{network.subnet},11.0.0.30/32")
+
+        service = self.server(SPOKE, key(2))
+        with self.assertRaises(frappe.ValidationError):
+            self.update("VPN Server", service.name, routed_addresses="11.0.0.30")
+        self.update("VPN Server", self.hub.name, routed_addresses="")
+        hub = network.get_configuration(frappe.get_doc("VPN Server", self.hub.name))
+        self.assertNotIn("egress", hub)
 
     def test_service_credentials_are_scoped(self):
         service = self.server(SPOKE, key(2))

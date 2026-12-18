@@ -67,9 +67,11 @@ Agent errors name the failed stage, and a detail only when it holds no secrets. 
 
 ## Routed addresses
 
-Some sites on a server resolve to its public address, such as sites behind a regional proxy. For devices to reach them through the VPN, so the server sees their VPN address, list those public IPv4 addresses in **Routed Addresses** on its VPN Server. Each must be on the server's own interface, not behind NAT, and cannot be the hub's endpoint or the hub's own.
+Some sites on a server resolve to its public address, such as sites behind a regional proxy. For devices to reach them through the VPN, so the server sees their VPN address, list those public IPv4 addresses in **Routed Addresses** on its VPN Server. Each must be on the server's own interface, not behind NAT, and cannot be the hub's endpoint.
 
 The hub sends device traffic for these addresses to the server, and **Access Control** treats them as the server's. The hub's own traffic and other servers' traffic keep their usual routes. Upgrade the hub's agent first, as an older one refuses the change.
+
+Routed addresses on the hub itself are for sites you cannot enroll, such as a proxy run by another team. The hub sends device traffic for them out of its public address, so the site sees the hub's public address, not the device's. Every member reaches them, and **Access Control** does not apply.
 
 Devices pick up a change with **New Configuration**. While its VPN is up, a device reaches these addresses only through the VPN, so it loses them while the server is down or disabled. Only IPv4 is routed: a site that also has an IPv6 address may be reached around the VPN.
 

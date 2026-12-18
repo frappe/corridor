@@ -86,8 +86,6 @@ class VPNServer(VPNMember):
         self.routed_addresses = "\n".join(str(address) for address in sorted(parsed)) or None
         if not self.routed_addresses or not self.has_value_changed("routed_addresses"):
             return
-        if self.name == network.hub:
-            frappe.throw(_("The hub cannot have routed addresses"))
         taken = set(VPNNetwork.get_routed_addresses(name=("!=", self.name))) | {network.hub_endpoint_host}
         if clash := [address for address in self.routed_addresses.split() if address in taken]:
             frappe.throw(

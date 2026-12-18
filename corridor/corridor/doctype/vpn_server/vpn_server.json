@@ -67,7 +67,7 @@
       "fieldname": "routed_addresses",
       "label": "Routed Addresses",
       "fieldtype": "Small Text",
-      "description": "Public IPv4 addresses on this server, one per line, that devices reach through the VPN. See Routed addresses in the host guide."
+      "description": "Public IPv4 addresses on this server, one per line, that devices reach through the VPN. On the hub, addresses of other sites, which the hub reaches from its public address. See Routed addresses in the host guide."
     },
     {
       "fieldname": "enroll_before",

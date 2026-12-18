@@ -128,6 +128,8 @@ class Membership:
             snapshot["desk_hostname"] = network.desk_hostname
         if is_hub and network.https_entrance:
             snapshot["https_entrance"] = True
+        if is_hub and member.routed_addresses:
+            snapshot["egress"] = member.routed_addresses.split()
         return snapshot
 
     def validate_access_rules(self):
